@@ -11,6 +11,8 @@ module Nokodown
     LANDMARKS = "main, [role=main], [itemprop~=articleBody]"
     CONTENT_ANCESTORS = %w[article main].freeze
     SECTIONING = %w[article aside main nav section].freeze
+    TABLE_ROLES = %w[table grid treegrid].freeze
+    MIN_MENU_LINKS = 50
     PHRASING = Set.new(%w[a abbr b bdi bdo cite code data dfn em i kbd mark q s samp small span strong sub sup time u var]).freeze
     AD_ATTRIBUTES = %w[data-ad-slot data-ad-unit data-adunit data-ad-client data-google-query-id data-ad-format].freeze
     AD_ATTRIBUTE_SELECTORS = AD_ATTRIBUTES.map { |name| "[#{name}]" }.freeze
@@ -30,7 +32,7 @@ module Nokodown
 
     # The counts of the page left, or nil when member panels were replaced
     # with new elements.
-    attr_reader :stats
+    attr_reader :stats, :menu_header
 
     def initialize(body)
       @body = body
@@ -40,6 +42,7 @@ module Nokodown
       @stats = Stats.new(@body)
       @total = @stats.text_chars(@body)
       @shielded = shielded_keys
+      @last_h1 = @body.css("h1").map { |h1| Dom.key(h1).to_i }.max.to_i
       # Few pages carry ad attributes; asking the page once per name (it also
       # reads templates, which the walk skips) spares asking every element for
       # each. A selector list would number the page's nodes for sorting, and
@@ -60,6 +63,7 @@ module Nokodown
       removals = []
       walk(@body, removals)
       removals.delete(content_guess(removals)) if almost_empty_without?(removals)
+      @menu_header = nil if @menu_header && almost_empty_without_header?(removals)
       if removals.none? { |_, kind| kind == :panel }
         @stats.remove(removals.map(&:first))
         return self
@@ -98,6 +102,13 @@ module Nokodown
       @stats.chars(@body) - removals.sum { |node, _| @stats.chars(node) } < MIN_LEFT
     end
 
+    # A page that is little more than its header, such as a 404, keeps it.
+    def almost_empty_without_header?(removals)
+      span = Dom.key(@menu_header).to_i..Dom.key(last_descendant(@menu_header)).to_i
+      outside = removals.reject { |node, _| span.cover?(Dom.key(node).to_i) }
+      almost_empty_without?(outside + [[@menu_header, :menu]])
+    end
+
     def content_guess(removals)
       guess = removals.select { |_, kind| kind == :guess }.max_by { |node, _| @stats.chars(node) }
       return unless guess && @stats.chars(guess.first) >= MIN_LEFT
@@ -113,7 +124,10 @@ module Nokodown
       # Side notes inside an article are content whatever their class says.
       return if node.name == "aside" && !aside_noise?(node)
       return :chrome if chrome_element?(node) || chrome_role?(node)
-      return if dominant?(node)
+      if dominant?(node)
+        @menu_header = node if @menu_header.nil? && header_above_title?(node)
+        return
+      end
       return unless advertising?(node) || chrome_label?(node) || class_noise?(node)
       return if inside_sentence?(node)
 
@@ -313,6 +327,31 @@ module Nokodown
 
       title_block = node.at_css("h1") && @stats.link_density(node) < 0.5 && !node.at_css("nav, [role=navigation], [role=search]")
       !title_block
+    end
+
+    # A mega menu can outweigh the content, but the site header holding it
+    # still sits above the page's title. It stays while the content is
+    # chosen, and only content kept as a whole page leaves it out. Only many
+    # links in list items make a menu: a book's header links its authors, a
+    # table's its records, a document's header a few sources.
+    def header_above_title?(node)
+      return false unless node.name == "header" || Dom.signature(node).match?(Patterns::HEADER)
+      return false if node.at_css("h1") || in_table?(node) || inside_sectioning?(node)
+      return false if Dom.key(last_descendant(node)).to_i >= @last_h1
+
+      links = node.css("li a[href]").reject { |link| link["href"].start_with?("#") }
+      links.size >= MIN_MENU_LINKS && links.sum { |link| Dom.char_count(link.content) } * 2 > @stats.chars(node)
+    end
+
+    # Pandoc names a table's first row "header".
+    def in_table?(node)
+      node = node.parent while node&.element? && node.name != "table" && !TABLE_ROLES.include?(node["role"])
+      node&.element? || false
+    end
+
+    def last_descendant(node)
+      node = node.last_element_child while node.last_element_child
+      node
     end
 
     def aside_noise?(node)

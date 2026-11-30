@@ -253,6 +253,101 @@ RSpec.describe Nokodown::Boilerplate do
     end
   end
 
+  describe "site headers" do
+    def menu_header(html)
+      body = Nokolexbor::HTML("<html><body>#{html}</body></html>").at_css("body")
+      Nokodown::Preprocessor.new(body).call
+      Nokodown::Boilerplate.new(body).call.menu_header
+    end
+
+    it "removes a header of links above the page's title" do
+      labels = Array.new(60) { |index| "<li><a href=\"/search/label/part-#{index}\">Service centre #{index}</a></li>" }
+      html = "<div class=\"header\"><ul>#{labels.join}</ul></div><h1>Repairing a chronograph</h1>" \
+             "#{prose('Servicing a watch', 1)}"
+
+      remaining(html).should_not include("Service centre")
+    end
+
+    it "finds a header of links that outweighs the content, and leaves it while the content is chosen" do
+      labels = Array.new(60) { |index| "<li><a href=\"/search/label/part-#{index}\">Service centre #{index}</a> (#{index + 100})</li>" }
+      html = "<div class=\"header\"><ul>#{labels.join}</ul></div><h1>Repairing a chronograph</h1>" \
+             "#{prose('Servicing a watch', 1)}"
+
+      menu_header(html)["class"].should == "header"
+      remaining(html).should include("Service centre 59")
+    end
+
+    it "keeps a book's header of linked authors above a part's title" do
+      authors = Array.new(12) do |index|
+        "<span class=\"author\">Author #{index}</span><br><span class=\"email\"><a href=\"mailto:author#{index}@harbour.example.org\">" \
+          "author#{index}@harbour.example.org</a></span><br>"
+      end.join
+      html = "<div id=\"header\"><div class=\"details\">#{authors}<span id=\"revdate\">2026-03-26</span></div></div>" \
+             "<div id=\"content\"><h1 class=\"sect0\">North harbour</h1>#{prose('The north mole', 1)}</div>"
+
+      remaining(html).should include("2026-03-26")
+      menu_header(html).should be_nil
+    end
+
+    it "keeps a document's header of a note and a few linked sources above the title" do
+      sources = Array.new(3) do |index|
+        "<li><a href=\"https://example.com/qa/#{index}\">Calibration report #{index} for the bidirectional turbine flow meter installed on the estuary intake pipe</a></li>"
+      end
+      html = "<div class=\"header\">#{prose('Keeping the master records', 1)}<ul>#{sources.join}</ul></div>" \
+             "<div class=\"document\"><h1 class=\"title\">Audit status</h1>#{prose('The plant', 1)}</div>"
+
+      remaining(html).should include("Calibration report 2")
+      menu_header(html).should be_nil
+    end
+
+    it "keeps a table's header row above the title" do
+      questions = ["Did the facilitator explain how to request a reasonable adjustment before the training began?",
+                   "Were the written instructions and the example exercises available in a format you could use?",
+                   "Did the session give you enough time to practise the procedure independently before the " \
+                   "final assessment?",
+                   "Were you given a printed or electronic copy of the assessment criteria before attempting " \
+                   "the practical exercise?"]
+      header = questions.map { |question| "<th>#{question}</th>" }.join
+      answers = %w[Yes Yes No Yes].map { |answer| "<td>#{answer}</td>" }.join
+      comment = "We received the instructions in advance and could ask for adjustments by phone. The tutor " \
+                "answered our questions at the beginning of the morning. The independent exercise was useful, " \
+                "but we would have liked another ten minutes to complete the final step."
+      html = "<table><thead><tr class=\"header\">#{header}</tr></thead><tbody><tr>#{answers}</tr></tbody></table>" \
+             "<h1>Respondent comments</h1><p>#{comment}</p>"
+      cells = questions.map { |question| "<span role=\"columnheader\">#{question}</span>" }.join
+      grid = "<div role=\"table\"><div role=\"row\" class=\"header\">#{cells}</div><div role=\"row\">Yes</div></div>" \
+             "<h1>Respondent comments</h1><p>#{comment}</p>"
+
+      reports = questions.map { |question| "<th>#{question}<ul><li><a href=\"/reports/deck\">Deck condition register</a></li></ul></th>" }
+      linked = "<table><thead><tr class=\"header\">#{reports.join}</tr></thead><tbody><tr>#{answers}</tr></tbody></table>" \
+               "<h1>Respondent comments</h1><p>#{comment}</p>"
+
+      remaining(html).should include("facilitator")
+      menu_header(html).should be_nil
+      remaining(grid).should include("facilitator")
+      menu_header(grid).should be_nil
+      remaining(linked).should include("Deck condition register")
+      menu_header(linked).should be_nil
+    end
+
+    it "keeps a header that holds the page's prose above a banner's title" do
+      html = "<div class=\"main\"><header><h2>Neurology</h2>#{prose('Nerve pain', 3)}</header></div>" \
+             "<div class=\"banner\"><h1>New Medicine</h1></div>"
+
+      remaining(html).should include("Nerve pain")
+      menu_header(html).should be_nil
+    end
+
+    it "keeps a header that holds the title or follows it" do
+      notices = Array.new(12) { |index| "<li>Branch #{index + 1}: 600 Friendship Road, open 8:30 to 18:30 by appointment</li>" }.join
+      ["<div class=\"header\"><h1>Branches</h1><ul>#{notices}</ul></div>",
+       "<h1>Branches</h1><div class=\"header\"><ul>#{notices}</ul></div>"].each do |html|
+        remaining(html).should include("Branch 12")
+        menu_header(html).should be_nil
+      end
+    end
+  end
+
   describe "member panels" do
     def post(panel)
       "<div class=\"message\">#{panel}<div class=\"message-userContent\">#{prose('Bleeding the radiators', 2)}</div></div>"

@@ -87,7 +87,9 @@ with `main_content: false`, `:none` for a document without a body.
 
 - Site navigation, headers, footers, sidebars, breadcrumbs, pagination and
   tables of contents, found through HTML semantics (`nav`, page-level `header`
-  and `footer`, ARIA roles, schema.org types) and class/id names.
+  and `footer`, ARIA roles, schema.org types) and class/id names. A site
+  header of menus above the page's title goes however much it
+  holds.
 - Cookie banners, ads, newsletter and sign-in prompts, share bars, modals,
   chat widgets, "related", "recommended" and "most popular" boxes, legal
   disclaimers and disclosures (but not a note continuing the paragraph before
