@@ -31,12 +31,21 @@ module Nokodown
     # Inside these a button is a title, a term or a footnote marker.
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
     MIN_INDEX_LENGTH = 80
+    MIN_LEFT = 200
+    MAX_LABEL = 40
+    # A CJK character says about as much as a short word.
+    WIDE = /[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/.freeze
+    LETTER = /\p{L}/.freeze
+    # Lexbor's selector engine slows down on pages with many thousands of links.
+    LINKS_XPATH = "descendant::a[@href]"
+    CONTROLS = "input, select, textarea"
     DOWNLOAD = /\.(?:pdf|zip|docx?|xlsx?|pptx?|csv|epub|mp3|mp4|dmg|exe|msi|apk|tar|gz)\z/i.freeze
 
-    def initialize(nodes, mode, conditional: true)
+    def initialize(nodes, mode, conditional: true, urls: nil)
       @nodes = nodes
       @mode = mode
       @conditional = conditional
+      @urls = urls
       @conditional_seen = 0
       @conditional_kept = 0
       @conditional_removed_links = 0
@@ -213,15 +222,106 @@ module Nokodown
     end
 
     # Navigation that survived as unlabeled markup: several links, almost no
-    # other text, and no link long enough to be a headline.
+    # other text, and no link long enough to be a headline. Menus that show
+    # where the reader is go too, after the clusters, so a menu does not
+    # split the cluster around it ("Posted in News | Tagged a, b | Comment")
+    # and leave pieces of it behind.
     def remove_link_clusters(root)
       clusters = root.css(CLUSTER_CONTAINERS).select { |node| link_cluster?(node) && !in_data_table?(node) }
       # Removal can only start at one of these, so none means nothing to remove.
-      return if clusters.empty? || clusters_dominate?(root, clusters)
+      unless clusters.empty?
+        return if clusters_dominate?(root, clusters)
 
-      root.css(CLUSTER_CONTAINERS).reverse_each do |node|
-        remove(node) if link_cluster?(node) && !in_data_table?(node)
+        root.css(CLUSTER_CONTAINERS).reverse_each do |node|
+          remove(node) if link_cluster?(node) && !in_data_table?(node)
+        end
       end
+      remove_menus(root, current_page_menus(root))
+    end
+
+    # A menu holding most of the page's text is its content, as a wiki's
+    # list of all its pages. Menus stay too when little else would.
+    def remove_menus(root, menus)
+      return if menus.empty?
+
+      total = Dom.text(root).length
+      menus = outermost(menus).filter_map do |menu|
+        length = Dom.text(menu).length
+        [menu, length] if length * 2 <= total
+      end
+      return if menus.empty? || total - menus.sum(&:last) < MIN_LEFT
+
+      menus.each { |menu, _| remove(menu) }
+    end
+
+    # A list of links holding one to the page itself shows the reader where
+    # they are: a menu, a breadcrumb trail, a pager. Links in one list share
+    # a holder, which is judged once. A paragraph's links are its text.
+    def current_page_menus(root)
+      return [] unless @urls
+
+      link_counts = {}
+      tables = {}
+      holders = root.xpath(LINKS_XPATH).filter_map do |link|
+        link_holder(link, root, link_counts) if @urls.current_page?(link["href"])
+      end
+      holders.uniq { |holder| Dom.key(holder) }.select do |holder|
+        holder.name != "p" && menu_entries?(holder) && !in_data_table?(holder, tables)
+      end
+    end
+
+    # The nearest ancestor below the root that holds three links or more.
+    def link_holder(link, root, link_counts)
+      root_key = Dom.key(root)
+      link.ancestors.each do |ancestor|
+        return unless ancestor.element?
+
+        key = Dom.key(ancestor)
+        return if key == root_key
+        return ancestor if (link_counts[key] ||= ancestor.xpath(LINKS_XPATH).size) >= 3
+      end
+      nil
+    end
+
+    # Alike entries of one link each, perhaps with a count beside it, and
+    # separators between them. Cards that link to their title, category and
+    # author, or a post header whose title links to itself, are no menu. A
+    # label may lead the entries ("Tags:"), but words between them make a
+    # sentence or a list of names. A list right after a heading or a
+    # paragraph is content, as a sitemap's list of pages, and a "<" opens
+    # the arguments of a type in an API's docs ("Comparable<UUID>").
+    def menu_entries?(holder)
+      previous = holder.previous_element
+      return false if previous && (Dom.heading?(previous) || previous.name == "p")
+
+      entries = []
+      lead = 0
+      holder.children.each do |child|
+        if child.element? && (child.name == "a" || child.at_css("a[href]"))
+          entries << child
+        elsif entries.empty?
+          lead += label_length(Dom.text(child))
+        elsif (text = Dom.text(child)).match?(LETTER) || text.include?("<")
+          return false
+        end
+      end
+      return false if lead > MAX_LABEL || entries.size < 3 || entries.map(&:name).uniq.size > 1
+
+      entries.all? { |entry| one_link?(entry) }
+    end
+
+    # A gallery's thumbnails link to each picture without a word. A link
+    # around blocks is a card, and a checkbox beside it makes a task.
+    def one_link?(entry)
+      links = entry.name == "a" ? [entry] : entry.css("a[href]")
+      return false if links.size != 1 || entry.at_css(CONTROLS) || links.first.css("*").any? { |node| Dom.block?(node) }
+
+      label = Dom.text(links.first)
+      !label.empty? && !Dom.text(entry).sub(label, "").match?(LETTER)
+    end
+
+    def label_length(text)
+      text.length + text.scan(WIDE).size * 2
     end
 
     # On an index page (an A-Z list, a category grid) the clusters are the
@@ -251,9 +351,10 @@ module Nokodown
       text_length.positive? && lengths.max < 30 && lengths.sum.fdiv(text_length) >= 0.7
     end
 
-    def in_data_table?(node)
+    def in_data_table?(node, verdicts = {})
       tables = node.name == "table" ? [node] : []
-      (tables + Dom.ancestors_named(node, "table")).any? { |table| Tables.data_table?(table) }
+      tables.concat(Dom.ancestors_named(node, "table"))
+      tables.any? { |table| known(verdicts, table) { Tables.data_table?(table) } }
     end
 
     def remove_boilerplate_text(root)
