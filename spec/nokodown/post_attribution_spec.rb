@@ -2100,6 +2100,33 @@ RSpec.describe Nokodown::PostAttribution do
     markdown = Nokodown.to_markdown(html, url: url)
     markdown.should include("**Basil** · May 4, 2024")
     markdown.should include("[pressure report](https://example.com/community/fermentation/pressure.pdf)")
+    menu = "<div class='profile-custom-field profile-time_zone d-none d-md-block'>Time zone: UTC+03:00</div><div class='btn-group dropdown'>" \
+           "<ul class='dropdown-menu dropdown-contents'><li><a class='dropdown-item' href='/office'><span class='office_time-icon'>24/7</span></a></li></ul></div>"
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body>" \
+           "<div id='page-body' class='page-body' role='main'>#{card.call(3, 'Wren', '', '', opening)}" \
+           "#{card.call(4, 'Basil', menu, "<div class='opacity-50 d-md-none'><hr class='m-0'></div>", reply)}</div></body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.should include("**Basil** · May 4, 2024")
+    markdown.should include("[pressure report](https://example.com/community/fermentation/pressure.pdf)")
+    titled = html.sub("<ul class='dropdown-menu dropdown-contents'>", "<ul class='dropdown-menu dropdown-contents' title='Contact methods'>")
+    markdown = Nokodown.to_markdown(titled, url: url)
+    markdown.should include("**Basil** · May 4, 2024")
+    markdown.should include("[pressure report](https://example.com/community/fermentation/pressure.pdf)")
+    certified = "<div class='profile-custom-field profile-certification_date d-none d-md-block'><strong>Certification date:</strong> April 27, 2024</div>"
+    stock = lambda do |day, name, field, body|
+      "<div id='p#{day}' class='card mb-2 mb-md-3 shadow-sm'><div class='card-body p-0'><div class='row m-0'>" \
+        "<div id='profile#{day}' class='postprofile col-lg-3 col-md-4 px-3 pb-3 bg2'><div class='text-center mb-2'><div class='mt-1 float-start float-md-none'>" \
+        "<a href='./memberlist.php?mode=viewprofile&amp;u=7#{day}' class='username'>#{name}</a><br></div></div>#{field}</div>" \
+        "<div class='postbody col-lg-9 col-md-8 p-0 border-start'><div class='opacity-50 d-md-none'><hr class='m-0'></div><div id='post_content#{day}'>" \
+        "<div class='postbody-before d-flex px-3 py-2 justify-content-between align-items-center border-bottom bg1'><div><br>" \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div></div>" \
+        "<div class='px-3 py-2 bg-white'><div class='content pb-2'>#{body}</div></div></div></div></div></div></div>"
+    end
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body>" \
+           "<div id='page-body' class='page-body' role='main'>#{stock.call(3, 'Wren', '', opening)}#{stock.call(4, 'Basil', certified, reply)}</div></body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.should_not include("Certification date")
+    markdown.scan("**Basil**").size.should eq(1)
 
     later = "Leave some room in the jar for the next feeding. Mine also doubled in volume after two feedings, even though it had barely moved the previous evening."
     rule = "<hr class='d-md-none m-0'>"
@@ -2108,5 +2135,6915 @@ RSpec.describe Nokodown::PostAttribution do
     markdown = Nokodown.to_markdown(html, url: url)
     markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
     markdown.should include("**Wren** · May 3, 2024")
+  end
+
+  it "writes one line per post on bootlike 3.0.5 and keeps what a theme's panel names" do
+    url = "https://example.com/community/fermentation/viewtopic.php?t=25"
+    card = lambda do |day, name, field, rule, body|
+      "<div id='p#{day}' class='card mb-2 mb-md-3 shadow-sm'><div class='card-body p-0'><div class='row m-0'>" \
+        "<div id='profile#{day}' class='postprofile col-lg-3 col-md-4 px-3 pb-3 bg2'><a href='./memberlist.php?mode=viewprofile&amp;u=7#{day}' class='username'>#{name}</a>#{field}</div>" \
+        "<div class='postbody col-lg-9 col-md-8 p-0 bg1'>#{rule}<div id='post_content#{day}'><div class='postbody-before'><a href='#p#{day}'>Starter</a> " \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div><div class='opacity-50'><hr class='m-0'></div>" \
+        "<div class='px-3 py-2 bg1'><div class='content pb-2'>#{body}</div></div></div></div></div></div></div>"
+    end
+    opening = "The starter doubled in volume overnight after its second feeding. I used the original flour and a clean jar, then left it on the kitchen counter " \
+              "until the morning. I marked the level of both samples at eight in the evening, and the kitchen cooled down just before midnight."
+    later = "Leave some room in the jar for the next feeding. Mine also doubled in volume after two feedings, even though it had barely moved the previous evening."
+    rule = "<div class='vr h-100 float-end d-none d-md-block'></div><hr class='d-md-none m-0'>"
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body>" \
+           "#{card.call(3, 'Wren', '', rule, opening)}#{card.call(4, 'Basil', '', rule, later)}</body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
+    markdown.should include("**Basil** · May 4, 2024")
+
+    navbar = html.gsub(/<div id='p(\d)' class='card /, "<div id='p\\1' class='hiddenanchor'></div><div class='card ")
+    Nokodown.to_markdown(navbar, url: url).scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
+
+    reply = "The second sample was colder.<br>I recorded the result. See the <a href='https://example.com/community/fermentation/pressure.pdf' class='postlink'>pressure report</a>."
+    fields = "<div class='profile-custom-field profile-club_date d-none d-md-block'>Joined May 2016</div>" \
+             "<div class='profile-custom-field profile-time_zone d-none d-md-block'>Time zone: UTC+03:00</div>"
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body>" \
+           "#{card.call(3, 'Wren', '', '', opening)}#{card.call(4, 'Basil', fields, '', reply)}</body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.should include("**Basil** · May 4, 2024")
+    markdown.should include("[pressure report](https://example.com/community/fermentation/pressure.pdf)")
+
+    post = "<div class='col postbody'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div>"
+    uploader = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+               "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' id='profile3' itemscope itemtype='https://schema.org/Person' " \
+               "itemid='https://example.com/members/92' aria-label='Attachment uploader'><div><b class='username' itemprop='name'>Wren Baker</b></div></div>" \
+               "#{post.sub("<header>", "<hr class='d-md-none m-0'><header>")}</div></div></div></main>"
+    Nokodown.to_markdown(uploader, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    Nokodown.to_markdown(uploader.sub("<hr class='d-md-none m-0'>", ""), url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    typed = uploader.sub("<hr class='d-md-none m-0'>", "").sub("'https://schema.org/Person'", "'https://schema.org/Person https://schema.org/Thing'")
+                    .sub("</div></div></div></main>", "<div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div></div></div></main>")
+    Nokodown.to_markdown(typed, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    plain = typed.sub(" itemscope itemtype='https://schema.org/Person https://schema.org/Thing' itemid='https://example.com/members/92'", "")
+    [plain.sub("<div><b", "<div itemscope itemtype='https://schema.org/Person' itemid='https://example.com/members/92'><b"),
+     plain.sub("id='profile3'", "id='profile3' vocab='https://schema.org/' typeof='Person' resource='/members/92'"),
+     plain.sub("<div><b", "<div data-member-id='92'><b").sub("<a class='username' href", "<a class='username' data-member-id='72' href"),
+     typed.sub("<a class='username' href='/members/72'>Wren Baker</a>",
+               "<span itemscope itemtype='https://schema.org/Person' itemid='https://example.com/members/72'><span class='username'>Wren Baker</span></span>")].each do |page|
+      Nokodown.to_markdown(page, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    end
+
+    head = post.sub("<div class='col postbody'>", "").chomp("</div>")
+    credit = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='card' id='p3'><div class='card-body'><div class='row'><div class='postprofile' id='profile3'><div><b class='username'>Wren Baker</b></div>" \
+             "FIELD</div><div class='col postbody'>BODY</div><div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div>" \
+             "</div></div></div></main>"
+    ["<div id='post_content3'><div class='opacity-50'><hr aria-label='End of uploader credit'></div>#{head}</div>",
+     "<div class='vr d-none d-md-block'></div><hr class='d-md-none' aria-label='End of uploader credit'>#{head}"].each do |body|
+      Nokodown.to_markdown(credit.sub("FIELD", "").sub("BODY", body), url: "https://example.com/threads/starter")
+              .should match(/submitted by\s+\*\*Wren Baker\*\*\s+---/)
+    end
+    signed = credit.sub("<div class='card' id='p3'>", "<div class='hiddenanchor' id='p3'></div><div class='card'>").sub("BODY", head)
+                   .sub("FIELD", "<div class='profile-custom-field profile-date_signed d-none d-md-block'>Signed April 27, 2024</div>")
+    Nokodown.to_markdown(signed, url: "https://example.com/threads/starter").should include("**Wren Baker** · Signed April 27, 2024")
+    Nokodown.to_markdown(signed.sub("April 27, 2024", "27 avril 2024"), url: "https://example.com/threads/starter")
+            .should include("**Wren Baker** · Signed 27 avril 2024")
+    reviewed = credit.sub("BODY", head).sub("FIELD", "<div class='profile-contact'><a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+                                                     "<dl class='reference'><dt>Verified by</dt><dd><span itemscope itemtype='https://schema.org/Person' " \
+                                                     "itemid='/members/72'><span>Board reviewer</span></span></dd></dl>")
+    Nokodown.to_markdown(reviewed, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    referral = credit.sub("BODY", head).sub("FIELD", "<small itemscope itemtype='https://schema.org/Person' itemid='/members/11' itemprop='knows'>" \
+                                                     "Referral contact: Robin</small>")
+    Nokodown.to_markdown(referral, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    wrapped = credit.sub("BODY", head.sub("<a class='username'", "<span class='member-ident' data-member-id='72'><a class='username'")
+                                     .sub("Wren Baker</a>", "Wren Baker</a></span>"))
+                    .sub("FIELD", "").sub("<div><b class='username'>", "<div data-member-id='92'><b class='username'>")
+    Nokodown.to_markdown(wrapped, url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    Nokodown.to_markdown(credit.sub("BODY", head).sub("FIELD", "").sub("<div><b class='username'>", "<div data-member-id='92'><b class='username'>"),
+                         url: "https://example.com/threads/starter").should match(/submitted by\s+\*\*Wren Baker\*\*\n/)
+    listed = signed.sub("<div class='card'><div class='card-body'><div class='row'><div class='postprofile'", "<div class='post'><div class='inner'><dl class='postprofile'")
+                   .sub("<div><b class='username'>Wren Baker</b></div>", "<dt><b class='username'>Wren Baker</b></dt>")
+                   .sub("<div class='profile-custom-field profile-date_signed d-none d-md-block'>Signed April 27, 2024</div></div>",
+                        "<dd property='schema:dateCreated' content='2024-04-27' class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl>")
+                   .sub("</div></div></div></main>", "</div></div></main>")
+    Nokodown.to_markdown(listed, url: "https://example.com/threads/starter").should include("**Wren Baker** · Signed April 27, 2024")
+    Nokodown.to_markdown(signed.sub("April 27, 2024", "27 Apr 1898"), url: "https://example.com/threads/starter")
+            .should include("**Wren Baker** · Signed 27 Apr 1898")
+
+    hours = "<!doctype html><meta name='generator' content='phpBB'><main><div class='post' id='p87'><div class='inner'><dl class='postprofile' id='profile87'>" \
+            "<dt><a class='username' href='/members/72'>Wren Baker</a></dt><dd class='profile-contact office-hours' aria-label='Public schedule'>" \
+            "<div class='dropdown-container dropdown-down dropdown-visible visible'><button class='dropdown-trigger' aria-expanded='true'>Contact details</button>" \
+            "<div class='dropdown' style='display: block; margin-left: -42px;'><div class='dropdown-contents contact-icons'><div>" \
+            "<a href='/schedule' class='last-cell' title='Office hours 09:00–12:00 UTC'><span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></a>" \
+            "</div></div></div></div></dd></dl>#{post}</div></div></main>"
+    Nokodown.to_markdown(hours, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
+    revision = "<div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div>"
+    labelled = hours.sub(" office-hours' aria-label='Public schedule'", "'").sub("</dl>#{post}", "</dl>#{post}#{revision}")
+                    .sub("<div class='dropdown-container", "<div role='group' aria-label='Public office hours' class='dropdown-container")
+    Nokodown.to_markdown(labelled, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
+    row = hours.sub(" office-hours' aria-label='Public schedule'", "' role='group' aria-label='Public office hours'").sub("</dl>#{post}", "</dl>#{post}#{revision}")
+               .sub("dropdown-container dropdown-down dropdown-visible visible", "dropdown-container").sub("<button class='dropdown-trigger' aria-expanded='true'>Contact details</button>", "")
+               .sub(" style='display: block; margin-left: -42px;'", "")
+    Nokodown.to_markdown(row, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
+    boot = "<!doctype html><meta name='generator' content='phpBB'><main><div id='p87' class='card'><div class='card-body'><div class='row'>" \
+           "<div id='profile87' class='postprofile'><div><a class='username' href='/members/72'>Wren Baker</a></div>" \
+           "<div itemprop='contactPoint' itemscope itemtype='https://schema.org/ContactPoint' class='btn-group dropdown public-schedule'>" \
+           "<button data-bs-toggle='dropdown' class='dropdown-toggle show' type='button' aria-expanded='true'>Contact</button>" \
+           "<ul class='dropdown-menu dropdown-contents show' style='position:absolute; inset:0px auto auto 0px; margin:0; transform:translate(0px, 30px)'>" \
+           "<li><a href='/schedule' class='dropdown-item'><span class='office_time-icon'>Office hours 09:00–12:00 UTC</span></a></li></ul></div></div>" \
+           "#{post}#{revision}</div></div></div></main>"
+    Nokodown.to_markdown(boot, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
+  end
+
+  it "keeps an uploader whom the panel and the post identify apart" do
+    url = "https://example.com/threads/starter"
+    credit = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div><div class='postprofile' aria-label='Attachment uploader'>PANEL</div><div class='col postbody'>AUTHOR <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></main>"
+    linked = "<a class='username' href='/members/72'>Wren Baker</a>"
+    bare = "<b class='username'>Wren Baker</b>"
+    mail = "<b class='username'>Wren Baker</b><a href='mailto:wren@example.org'>Email uploader</a>"
+    cases = {
+      "<span vocab='http://xmlns.com/foaf/0.1/' typeof='Person' resource='/members/92'><b class='username' property='name'>Wren Baker</b></span>" => linked,
+      "<span prefix='foaf: http://xmlns.com/foaf/0.1/' typeof='foaf:Person' resource='/members/92'><b class='username'>Wren Baker</b></span>" => linked,
+      "<a href='/members/92'>Wren Baker</a>" => "<span data-member-id='72' class='username'>Wren Baker</span>",
+      "<a href='/members/92'>Wren Baker</a> " => "<span itemprop='author'><b class='username'>Wren Baker</b></span>",
+      "<div data-member-id='92'><b itemprop='name'>Wren Baker</b></div>" => "<span data-user-id='92' data-member-id='72'>#{linked}</span>",
+      "<span itemprop='colleague' itemscope itemtype='https://schema.org/Person' itemid='/members/92'><b itemprop='name'>Wren Baker</b></span>" => linked,
+      mail => "<span vocab='https://schema.org/' property='author'>#{bare}</span>",
+      mail + " " => "<a rel='author' class='username'>Wren Baker</a>"
+    }
+    cases.each do |panel, author|
+      html = credit.sub("PANEL", panel).sub("AUTHOR", author)
+      markdown = Nokodown.to_markdown(html, url: url)
+      markdown.should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), "#{panel} / #{author}"
+    end
+    nested = credit.sub("<div class='postprofile' aria-label='Attachment uploader'>PANEL",
+                        "<div class='postprofile' itemscope itemtype='https://schema.org/Person' itemid='/members/72'>" \
+                        "<span itemprop='colleague' itemscope itemtype='https://schema.org/Person' itemid='/members/92'><b itemprop='name'>Wren Baker</b></span>")
+                   .sub("AUTHOR", linked)
+    Nokodown.to_markdown(nested, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+    details = credit.sub("<a href='/pressure.pdf'>", "<a aria-details='profile3' href='/pressure.pdf'>")
+                    .sub("<div class='postprofile' aria-label='Attachment uploader'>", "<div class='postprofile' id='profile3'>")
+                    .sub("PANEL", mail).sub("AUTHOR", "<span class='username'>Wren Baker</span>")
+    Nokodown.to_markdown(details, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+    same = credit.sub("PANEL", "<span vocab='http://xmlns.com/foaf/0.1/' typeof='Person' resource='/members/72'><b class='username'>Wren Baker</b></span>")
+                 .sub("AUTHOR", linked)
+    Nokodown.to_markdown(same, url: url).scan(/^\*\*Wren Baker\*\*/).size.should eq(1)
+  end
+
+  it "keeps a theme panel's field beside a post whose header is the theme's" do
+    url = "https://example.com/threads/starter"
+    field = "<dd class='profile-custom-field profile-time_zone'><strong>Time zone:</strong> UTC+03:00</dd>"
+    menu = "<dd class='profile-contact'><div class='dropdown-container dropdown-down dropdown-visible visible'>" \
+           "<button class='dropdown-trigger' aria-expanded='true'>Contact details</button><div class='dropdown' aria-expanded='true'>" \
+           "<div class='dropdown-contents contact-icons'><div><a href='/schedule' class='last-cell' title='Office hours 09:00–12:00 UTC'>" \
+           "<span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></a></div></div></div></div></dd>"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main><div class='post' id='p87'><div class='inner'>" \
+           "<dl class='postprofile' id='profile87'><dt><a class='username' href='/members/72'>Wren Baker</a></dt>#{field}#{menu}</dl>" \
+           "<div class='col postbody'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div></div></main>"
+    Nokodown.to_markdown(html, url: url).should include("**Wren Baker** · Time zone: UTC+03:00\n\n**Wren Baker** · May 3, 2024")
+    stock = html.sub("<header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>",
+                     "<p class='author'><a href='#p87'>Post</a> by <strong><a class='username' href='/members/72'>Wren Baker</a></strong> » " \
+                     "<time datetime='2024-05-03'>May 3, 2024</time></p>").sub(menu, "")
+    Nokodown.to_markdown(stock, url: url).scan(/^\*\*Wren Baker\*\*/).size.should eq(1)
+  end
+
+  it "keeps the uploader above a theme's rule or a link to another post" do
+    url = "https://example.com/threads/starter"
+    base = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+           "<div class='card' id='p3'><div class='card-body'><div class='row'><div class='postprofile' id='profile3'><div><b class='username'>Wren Baker</b></div></div>" \
+           "<div class='col postbody'><div class='vr d-none d-md-block'></div>BETWEEN<header><a class='username' href='/members/72'>Wren Baker</a> " \
+           "<time datetime='2024-05-03'>May 3, 2024</time></header><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div></div></div></main>"
+    ["<hr class='d-md-none' data-menu='schedule'>", "<hr class='d-md-none' about='#rule'>", "<a class='post-title' href='#p92'>Report submitter</a>"].each do |between|
+      Nokodown.to_markdown(base.sub("BETWEEN", between), url: url).should include("submitted by\n\n**Wren Baker**\n\n"), between
+    end
+  end
+
+  it "reads a Person's RDFa prefix where it is declared nearest" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main prefix='s: https://schema.org/'><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+           "<div class='card' id='p3'><div class='card-body'><div class='row'><div class='postprofile' id='profile3' aria-label='Attachment uploader'><div>" \
+           "<b prefix='s: https://internal.example/' typeof='s:Person' resource='/members/92' class='username'>Wren Baker</b></div>" \
+           "<div class='profile-contact'><a href='mailto:uploader@example.com'>uploader@example.com</a></div></div>" \
+           "<div class='col postbody'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div>" \
+           "</div></div></div></main>"
+    Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps a theme panel's signing date in any form" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main><div class='hiddenanchor' id='p3'></div><div class='card'><div class='card-body'><div class='row'>" \
+           "<div class='postprofile' id='profile3'><b class='username'>Wren Baker</b><div class='profile-custom-field profile-date_signed d-none d-md-block'>SIGNED</div></div>" \
+           "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div></main>"
+    ["Signé le 27/04/24", "Signed 27 avril", "Signed 1898-04-27", "Signed 12 Ramadan 1445"].each do |signed|
+      Nokodown.to_markdown(html.sub("SIGNED", signed), url: url).should include("**Wren Baker** · #{signed}\n\n**Wren Baker** · May 3, 2024")
+    end
+  end
+
+  it "keeps an uploader whose identity differs from the poster's in RDFa, microdata or a profile button" do
+    url = "https://example.com/threads/starter"
+    tail = "<div class='col postbody'>AUTHOR <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></main>"
+    head = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>"
+    linked = "<a class='username' href='/members/72'>Wren Baker</a>"
+    panels = {
+      "<div class='postprofile' aria-label='Attachment uploader'><span prefix='foaf: http://xmlns.com/foaf/0.1/' typeof='foaf:Person' " \
+      "about='/members/92' rel='foaf:knows' resource='/members/72'><b class='username' property='name'>Wren Baker</b></span>" \
+      "<a href='mailto:uploader@example.com'>Email uploader</a></div>" => linked,
+      "<div class='postprofile' itemscope itemtype='https://schema.org/Person' itemid='/members/72' aria-label='Attachment uploader'>" \
+      "<span itemprop='colleague' itemscope itemtype='https://schema.org/Person'><b itemprop='name'>Wren Baker</b></span></div>" => linked,
+      "<div class='postprofile' aria-label='Attachment uploader'><b class='username'>Wren Baker</b><a href='/members/92' rel='author'>Profile</a></div>" =>
+        "<span data-member-id='72' class='username'>Wren Baker</span>"
+    }
+    panels.each do |panel, author|
+      Nokodown.to_markdown(head + panel + tail.sub("AUTHOR", author), url: url)
+              .should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), panel
+    end
+  end
+
+  it "keeps a theme panel's field when only a quote in the post has prosilver's author line" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+           "<div class='post' id='p3'><div class='inner'><dl class='postprofile' id='profile3'><dt><b class='username'>Wren Baker</b></dt>" \
+           "<dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl><div class='col postbody'>" \
+           "<header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<blockquote><p class='author'>Guest wrote:</p><p>The old gauge was calibrated at noon.</p></blockquote>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></main>"
+    Nokodown.to_markdown(html, url: url).should include("**Wren Baker** · Signed April 27, 2024\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps the uploader above a nested anchor to another post" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+           "<div class='card' id='p3'><div class='card-body'><div class='row'><div class='postprofile' id='profile3'><div><b class='username'>Wren Baker</b></div></div>" \
+           "<div class='col postbody'><div class='vr d-none d-md-block'></div><div id='p92'><a class='post-title' href='#p92'>Report submitter</a></div>" \
+           "<header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div>" \
+           "</div></div></div></main>"
+    Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\nReport submitter\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps an uploader named by a Person inside the name's holder, an avatar link, or a report's details on the card's wrapper" do
+    url = "https://example.com/threads/starter"
+    tail = "<div class='col postbody'>AUTHOR <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    head = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a LINK href='/pressure.pdf'>Pressure report</a> submitted by</p><div>"
+    cases = [
+      ["", "<div class='postprofile' itemscope itemtype='https://schema.org/Person' itemid='/members/72'><span class='username'>" \
+           "<span property='schema:colleague' typeof='foaf:Person' about='/members/92'><span property='foaf:name'>Wren Baker</span></span></span></div>",
+       "<a href='/members/72' class='username'>Wren Baker</a>"],
+      ["", "<div class='postprofile' aria-label='Attachment uploader'><b class='username'>Wren Baker</b><a href='/members/92'><img src='/92.jpg' alt=''></a></div>",
+       "<span data-member-id='72' class='username'>Wren Baker</span>"],
+      ["aria-details='profile3'", "<section id='profile3'><div class='postprofile' id='member92' aria-label='Attachment uploader'><b class='username'>Wren Baker</b>" \
+                                  "<a href='mailto:wren@example.org'>Email uploader</a></div></section>",
+       "<span class='username'>Wren Baker</span>"]
+    ]
+    cases.each do |link, panel, author|
+      Nokodown.to_markdown(head.sub("LINK", link) + panel + tail.sub("AUTHOR", author), url: url)
+              .should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), panel
+    end
+  end
+
+  it "keeps a theme panel's field when a p.author follows the post's text" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><main><div class='post' id='p87'><div class='inner'>" \
+           "<dl class='postprofile' id='profile87'><dt><a class='username' href='/members/72'>Wren Baker</a></dt>" \
+           "<dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl><div class='col postbody'>" \
+           "<header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We checked the pressure at dawn and at noon.</p><p class='author'>Graph prepared by Fern.</p></div>" \
+           "<div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div></div></main>"
+    Nokodown.to_markdown(html, url: url).should include("**Wren Baker** · Signed April 27, 2024\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps the uploader above another post's bookmark inside this one" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><meta name='generator' content='phpBB'><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+           "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' id='profile3' aria-label='Attachment uploader'>" \
+           "<b itemprop='name'>Wren Baker</b></div><div class='col postbody'><aside id='p57'><a class='post-title' href='#p57' rel='bookmark'>Original submission</a></aside>" \
+           "<a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div>" \
+           "<section><h2>Original submission</h2><p>The pressure report was first circulated to the lab here.</p></section></body>"
+    Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps the uploader when the post's author mark also holds a short label" do
+    url = "https://example.com/threads/starter"
+    ["property='schema:author'", "vocab='https://schema.org/' itemprop='author'"].each do |mark|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><b class='username'>Wren Baker</b><a href='mailto:wren@example.org'>Email uploader</a></div>" \
+             "<div class='col postbody'><span #{mark}><span property='schema:affiliation'>North lab</span><b class='username'>Wren Baker</b></span> " \
+             "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), mark
+    end
+  end
+
+  it "keeps a theme panel's signing date when a quote's or a footer's p.author sits in the post" do
+    url = "https://example.com/threads/starter"
+    ["<section role='blockquote'><p class='author'>Fern wrote:</p><p>The old gauge was calibrated at noon.</p></section>",
+     "<footer><p class='author'>Graph prepared by Fern.</p></footer>"].each do |inner|
+      html = "<!doctype html><meta name='generator' content='phpBB'><h1>Staff availability</h1><div class='post' id='p87'><div class='inner'>" \
+             "<dl class='postprofile' id='profile87'><dt><a href='/members/72'>Wren Baker</a></dt>" \
+             "<dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl><div class='col postbody'>" \
+             "<a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>#{inner}</div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div>"
+      Nokodown.to_markdown(html, url: url).should include("**Wren Baker** · Signed April 27, 2024\n\n**Wren Baker** · May 3, 2024"), inner
+    end
+  end
+
+  it "keeps the uploader above another post's source or quote whatever its link points to" do
+    url = "https://example.com/threads/starter"
+    [["", "<div id='p57'><h3><a class='post-title' rel='bookmark' href='./viewtopic.php?p=57#p57'>Original submission</a></h3></div>"],
+     ["aria-label='Attachment uploader' id='profile3'",
+      "<blockquote id='p92'><cite><a class='post-title' href='#p3'>Return to the discussion in post 3</a></cite></blockquote>"]].each do |attributes, source|
+      html = "<!doctype html><meta name='generator' content='phpBB'><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' #{attributes}><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'>#{source}<a class='username' href='/members/72'>Wren Baker</a> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div>" \
+             "<h2>Original submission</h2><p>The pressure report was first circulated to the lab here.</p></body>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**"), source
+    end
+  end
+
+  it "keeps an uploader whose card relates two people, binds its own prefix, or has a profile button beside an account id" do
+    url = "https://example.com/threads/starter"
+    linked = "<a class='username' href='/members/72'>Wren Baker</a>"
+    cases = [
+      ["<b class='username' typeof='foaf:Person' about='/members/92' property='foaf:name' content='Wren Baker'>" \
+       "<span rel='foaf:knows' typeof='foaf:Person' resource='/members/72'><span property='foaf:nick'>Wren Baker</span></span></b>" \
+       "<a href='mailto:uploader@example.com'>uploader@example.com</a>", linked],
+      ["<span typeof='foaf:Person' about='/members/72' rel='foaf:knows' resource='/members/92'><span property='foaf:name' class='username'>Wren Baker</span></span>" \
+       "<a href='mailto:uploader@example.com'>uploader@example.com</a>", linked],
+      ["<b class='username' typeof='foaf:Person' prefix='member: https://uploads.example/members/' about='member:wren'><span property='foaf:name'>Wren Baker</span></b>" \
+       "<a href='mailto:uploader@example.com'>uploader@example.com</a>",
+       "<span typeof='foaf:Person' prefix='member: https://forum.example/users/' about='member:wren'><span class='username' property='foaf:name'>Wren Baker</span></span>"],
+      ["<b class='username'>Wren Baker</b><a href='/members/92'>View forum profile</a>",
+       "<span class='username'><span typeof='foaf:Person' about='/members/72'><span property='foaf:name'>Wren Baker</span></span></span>"],
+      ["<b class='username'>Wren Baker</b><a rel='author' href='#member-92'>View forum profile</a>", "<span data-member-id='72' class='username'>Wren Baker</span>"],
+      ["<b class='username'>Wren Baker</b><a href='/members/92' aria-label='View Wren Baker'><svg role='img' viewBox='0 0 16 16'><circle cx='8' cy='5' r='3'></circle></svg></a>",
+       "<span data-member-id='72' class='username'>Wren Baker</span>"],
+      ["<b class='username'>Wren Baker</b><a href='/members/92'>Member directory</a>", "<span data-member-id='72' class='username'>Wren Baker</span>"]
+    ]
+    cases.each do |panel, author|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'>#{panel}</div><div class='col postbody'>#{author} <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div>" \
+             "<section id='member-92'><h2>Uploader directory</h2><p>Member 92 submitted the laboratory report.</p></section></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), panel
+    end
+  end
+
+  it "keeps an uploader whose post holds another post's bookmark after its date" do
+    url = "https://example.com/threads/starter"
+    ["<aside id='p57'><a class='post-title' href='#p57'>Original submission #57</a></aside>",
+     "<blockquote id='p57'><a class='post-title' href='#p3'>Back to the current post</a></blockquote>"].each do |source|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' id='profile3'><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time>#{source}" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div>" \
+             "<h2>Original submission</h2><p>The pressure report was first circulated to the lab here.</p></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), source
+    end
+  end
+
+  it "keeps an uploader whose name sits in an untyped relation to another member" do
+    url = "https://example.com/threads/starter"
+    ["<span rel='foaf:knows' resource='/members/92'>", "<span property='schema:colleague' resource='/members/92'>",
+     "<span rel='foaf:knows' href='/members/92'>"].each do |relation|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span typeof='foaf:Person' about='/members/72'>#{relation}<span property='foaf:name' class='username'>Wren Baker</span></span></span>" \
+             "<a href='mailto:uploader@example.com'>uploader@example.com</a></div><div class='col postbody'><a class='username' href='/members/72'>Wren Baker</a> " \
+             "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), relation
+    end
+
+    [["", " class='username'"], [" class='username'", ""], [" src='/members/92'", " class='username'"],
+     [" class='username'", "", "<span><meta property='foaf:name' content='Wren Baker'>Wren Baker</span>"],
+     [" class='username'", "", "<meta property='foaf:name' content='Wren Baker'>Wren Baker"],
+     [" class='username'", "", "Wren Baker<meta property='foaf:name' content='Wren Baker'>"],
+     [" class='username'", "", "<span><b property='foaf:name'>Wren</b> Baker</span>"]].each do |holder, inner, name|
+      name ||= "<span><b property='foaf:name'#{inner}>Wren Baker</b></span>"
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><a href='/pressure.pdf'>Pressure report</a> submitted by<div>" \
+             "<div class='postprofile'><span prefix='account: https://example.com/board/people/'#{holder} typeof='foaf:Person' about='[account:wren]' rel='foaf:knows'>" \
+             "#{name}</span><a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+             "<div class='col postbody'><a class='username' href='https://example.com/board/people/wren'>Wren Baker</a> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), name
+      Nokodown.to_markdown(html, url: url).should_not include("data-nokodown")
+    end
+  end
+
+  it "keeps an uploader beside a post whose name holder relates the poster to another Person" do
+    url = "https://example.com/threads/starter"
+    authors = [
+      "<span class='username' about='/members/72' property='foaf:name' content='Wren Baker'><span typeof='foaf:Person' about='/members/92'><span property='foaf:nick'>Wren Baker</span></span></span>",
+      "<span class='username' about='/members/72' property='foaf:name' content='Wren Baker'><span rel='foaf:knows' typeof='foaf:Person' resource='/members/92'><span property='foaf:nick'>Wren Baker</span></span></span>",
+      "<span class='username'><span typeof='foaf:Person' about='/members/92' rel='foaf:knows' resource='/members/72'><span property='foaf:name'>Wren Baker</span></span></span>",
+      "<span class='username'><span typeof='foaf:Person' about='/members/92'><span rel='foaf:knows' typeof='foaf:Person' resource='/members/72'><span property='foaf:name'>Wren Baker</span></span></span></span>",
+      "<span class='username' typeof='foaf:Person'><span typeof='foaf:Person' about='/members/92'><span property='foaf:nick'>Wren Baker</span></span></span>"
+    ]
+    panels = ["<b class='username'>Wren Baker</b><a href='/members/92'>View forum profile</a>", "<a class='username' href='/members/92'>Wren Baker</a>",
+              "<b class='username' typeof='foaf:Person' about='/members/92' property='foaf:name'>Wren Baker</b>"]
+    authors.product(panels).each do |author, panel|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'>#{panel}</div><div class='col postbody'>#{author} <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), [author, panel].join("\n")
+    end
+  end
+
+  it "keeps an uploader beside a post whose author mark holds a long affiliation" do
+    url = "https://example.com/threads/starter"
+    html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+           "<div class='postprofile'><b class='username'>Wren Baker</b><a href='mailto:wren@example.org'>Email uploader</a></div><div class='col postbody'>" \
+           "<span property='schema:author'><span property='schema:affiliation'>National Laboratory for Fermentation Research</span><b class='username'>Wren Baker</b></span> " \
+           "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "keeps a theme panel's signed date beside a p.author dated outside it" do
+    html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><h1>Staff availability</h1><div class='post' id='p87'><div class='inner'>" \
+           "<dl class='postprofile' id='profile87'><dt><a href='/members/72'>Wren Baker</a></dt><dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl>" \
+           "<div class='col postbody'><h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a></p> <time>May 3, 2024</time>" \
+           "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("**Wren Baker** · Signed April 27, 2024")
+  end
+
+  it "keeps an uploader whose post holds another post's bookmark on the link itself" do
+    url = "https://example.com/threads/starter"
+    [["<div class='card'>", "<h3><a rel='bookmark' class='post-title' href='./viewtopic.php?p=57#p57' id='p57'>Original submission</a></h3>", ""],
+     ["<div id='p3' class='card'>", "<aside><a rel='bookmark' class='post-title' href='#p3' id='p57'>Original submission</a></aside>", ""],
+     ["<div id='p3' class='card'>", "", "<a id='p57' class='post-title' rel='bookmark' href='#p57'>Original submission</a>"]].each do |card, before, after|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "#{card}<div class='card-body'><div class='row'><div class='postprofile' aria-label='Report uploader'><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'>#{before}<a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>#{after}</div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div>" \
+             "<h2>Original submission</h2><p>The pressure report was first circulated to the lab here.</p></body></html>"
+      Nokodown.to_markdown(html, url: url).should include("submitted by\n\n**Wren Baker**\n\n"), [card, before, after].join
+    end
+  end
+
+  it "keeps a theme panel's signed date beside a credit after the post's own dated header" do
+    ["<h3><a class='username'>Wren Baker</a> <time>May 3, 2024</time></h3><div class='credits'><p class='author'>Graph prepared by Fern.</p></div>",
+     "<ul><li><a class='username'>Wren Baker</a> <time>May 3, 2024</time></li></ul><div class='credits'><p class='author'>Graph prepared by Fern.</p></div>",
+     "<aside><p class='author'>Graph prepared by Fern.</p></aside><a class='username'>Wren Baker</a> <time>May 3, 2024</time>"].each do |header|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><h1>Staff availability</h1><div class='post' id='p87'><div class='inner'>" \
+             "<dl class='postprofile' id='profile87'><dt><a href='/members/72'>Wren Baker</a></dt><dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl>" \
+             "<div class='col postbody'>#{header}<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("**Wren Baker** · Signed April 27, 2024"), header
+    end
+  end
+
+  it "keeps an uploader whose non-ASCII CURIE prefix binds another directory" do
+    html = "<!doctype html><html><head><meta charset='utf-8'><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+           "<div class='postprofile'><b class='username' typeof='foaf:Person' prefix='mémbre: https://uploads.example/members/' about='[mémbre:wren]'><span property='foaf:name'>Wren Baker</span></b>" \
+           "<a href='mailto:uploader@example.com'>uploader@example.com</a></div><div class='col postbody'><span typeof='foaf:Person' prefix='mémbre: https://forum.example/users/' about='[mémbre:wren]'>" \
+           "<span class='username' property='foaf:name'>Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+
+    ["", " resource=''"].each do |resource|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span typeof='foaf:Person' prefix='account: https://example.com/board/people/' about='[account:wren]' vocab='http://xmlns.com/foaf/0.1/'>" \
+             "<span rel='foaf:knows'#{resource}><b property='foaf:name' class='username'>Wren Baker</b></span></span><a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+             "<div class='col postbody'><a class='username' href='https://example.com/board/people/wren'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), resource
+    end
+  end
+
+  it "keeps an uploader beside a post whose author link sits next to its plain name" do
+    ["<a rel='author' aria-label='Posting member profile' href='/members/72'><img src='/avatar72.jpg'></a><span class='username'>Wren Baker</span>",
+     "<span class='username'>Wren Baker</span><a rel='author' aria-label='Posting member profile' href='/members/72'><span class='sr-only'>Author profile</span></a>"].each do |byline|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/members/92'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'>#{byline}</span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), byline
+    end
+  end
+
+  it "keeps an uploader beside a post whose author mark holds a paragraph or a dated label" do
+    ["<div itemprop='author' itemscope itemtype='https://schema.org/Person'><p><b class='username' itemprop='name'>Wren Baker</b></p></div>",
+     "<div itemprop='author' itemscope itemtype='https://schema.org/Person'><b class='username' itemprop='name'>Wren Baker</b><p></p></div>",
+     "<span itemprop='author'><span class='username'>Wren Baker</span><small><p>North lab</p></small></span>",
+     "<span rel='author'><span class='username'>Wren Baker</span><small>Member since <time datetime='2019'>2019</time></small></span>"].each do |byline|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><b class='username'>Wren Baker</b><a href='mailto:wren@example.org'>Email uploader</a></div>" \
+             "<div class='col postbody'>#{byline} <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n"), byline
+    end
+  end
+
+  it "keeps an uploader whose numbered panel links another member's profile than the post's id" do
+    [["./memberlist.php?mode=viewprofile&amp;u=92", "data-member-id='72'", true],
+     ["/members/92", "data-user-id='72'", true],
+     ["./memberlist.php?mode=viewprofile&amp;u=72", "data-member-id='72'", false]].each do |href, id, kept|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='post' id='p3'><div class='inner'><dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span>" \
+             "<a rel='author' href='#{href}'>Forum profile</a></dt></dl><div class='col postbody'><b class='username' #{id}>Wren Baker</b> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      markdown = Nokodown.to_markdown(html, url: "https://example.com/threads/starter")
+      markdown.scan("**Wren Baker**").size.should eq(kept ? 2 : 1), href
+    end
+  end
+
+  it "keeps an uploader beside a post whose author links or Person id disagree with the panel's" do
+    ["<a rel='author' aria-label='Posting member profile' href='/members/92'><img src='/avatar72.jpg'></a><span class='username' typeof='foaf:Person' about='/members/72'>Wren Baker</span>",
+     "<a rel='author' aria-label='Posting member profile' href='/members/92'><img src='/avatar72.jpg'></a><span class='username' itemscope itemtype='https://schema.org/Person' itemid='/members/72'>Wren Baker</span>",
+     "<a rel='author' href='/members/72'><img src='/avatar72.jpg'></a><a rel='author' href='https://example.com/members/72'><img src='/a.jpg' alt=''></a><span class='username'>Wren Baker</span>",
+     "<a rel='author' href='/members/72'><img src='/avatar72.jpg'></a><a rel='author' href='/members/72?view=compact'><img src='/a.jpg' alt=''></a><span class='username'>Wren Baker</span>"].each do |byline|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/members/92'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'>#{byline}</span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), byline
+    end
+  end
+
+  it "keeps an uploader whose panel relates the name to another member under a vocab" do
+    html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+           "<div class='postprofile'><span typeof='foaf:Person' about='/members/72'><span rel='knows' vocab='http://xmlns.com/foaf/0.1/' resource='/members/92'>" \
+           "<span property='foaf:name' class='username'>Wren Baker</span></span></span><a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+           "<div class='col postbody'><a class='username' href='/members/72'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "reads a panel's member number through escapes, Invision slugs and a website's document id" do
+    [["<a rel='author' href='./memberlist.php?mode=viewprofile&amp;u=92'>Forum profile</a></dt><dd class='profile-website'><a href='https://field.example/paper?id=72'>Website</a></dd>", 2],
+     ["<a rel='author' href='./memberlist.php?mode=viewprofile&amp;u=%39%32'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/profile/92-wren-baker/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='member.php?92-Wren-Baker'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/?author=92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory?member_number=92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/profile/wren/u/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/profile/92-wren/?ref=search%26u%3D72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/profile/92-wren/?ref=foo%3Buser_no%3D72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory?id=92&amp;return=/members/72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory?id=92&amp;return=%2Fmembers%2F72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory#/users/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory#!/members/wren.92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?/profile/92-wren/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?rest_route=/wp/v2/users/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?rest_route=%2Fwp%2Fv2%2Fusers%2F92&amp;context=embed'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='./?q=user/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='https://directory.example?q=user/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory?q=user/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='https://directory.example/search/?q=user/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/search/?rest_route=/wp/v2/users/92'>Forum profile</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a rel='author' href='/memberlist.php?q=user/72'>Search profile references</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a rel='author' href='/items/browse?q=user/72'>Search profile references</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a rel='author' href='/index.php?q=search/node/users/72'>Search profile references</a></dt>", 2],
+     ["<a rel='author' href='user-92.html'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='https://mybb.example/user-92.html'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?route=/users/72/archive/users/92'>Forum profile</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='https://directory.example/search.php?q=user/72'>Search profile references</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='https://github.com/search/?q=%2Fusers%2F72&amp;type=code'>Search profile references</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='https://directory.example/search?route=user/72'>Search profile references</a></dt>", 2],
+     ["<a rel='author' href='/profile/92-wren.72/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/members/72-wren.92/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/member/92-wren.72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/member.php/92-Wren'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?q=pressure&amp;rest_route=/wp/v2/users/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/?route=summary&amp;q=user/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/directory#/profile/92-wren.72/'>Forum profile</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='https://github.com/search?q=%2Fusers%2F72&amp;type=code'>Search profile references</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a rel='author' href='https://discuss.example/all?q=user%2F72'><img src='/media/wren-avatar.png'>View profile photo</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a rel='author' href='https://otherforum.example/member/user-72.html'><img src='/media/wren-avatar.png'>View profile photo</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/index.php?q=user/72'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/index.php?members/72-wren.92/'>Forum profile</a></dt>", 2],
+     ["</dt><dd class='profile-contact'><a href='./ucp.php?i=pm&amp;mode=compose&amp;u=92'>Send private message</a></dd><dd class='profile-custom-field profile-phpbb_website'>" \
+      "<strong>Website:</strong> <!-- m --><a class='postlink' href='https://journal.example/?author=72'>https://journal.example/?author=72</a><!-- m --></dd>", 2],
+     ["<a rel='author' href='./memberlist.php?q=a#c&amp;u=92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/forum/index.php?members/wren.92/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='members/wren.92/'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='u/92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='member.php?92;view=profile'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/memberlist.php?return=/viewforum.php?u=72&amp;u=92'>Forum profile</a></dt>", 2],
+     ["<a rel='author' href='/profile/92-wren/?return=/viewtopic.php?u=72'>Forum profile</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/download/avatar.php?id=72'><img src='/media/wren-avatar.png'></a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/users/72/image/wren.png'><img src='/media/wren-avatar.png'></a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/download/avatar.php?id=72'><img src='/media/wren-avatar.png'>View profile photo</a></dt>", 2],
+     ["<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/download/avatar.php?id=72'>Profile photo</a></dt>", 2],
+     ["<a rel='author' href='/staff/wren-baker'>Forum profile</a></dt><dd class='profile-contact'><a href='./ucp.php?i=pm&amp;mode=compose&amp;u=92'>Send private message</a>" \
+      "<a href='./search.php?user=72'>See cited bibliography</a></dd>", 2],
+     ["<a rel='author' href='/profile/72-wren-baker/'>Forum profile</a></dt>", 1]].each do |links, count|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='post' id='p3'><div class='inner'><dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span>#{links}" \
+             "</dl><div class='col postbody'><b class='username' data-member-id='72'>Wren Baker</b> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").scan("**Wren Baker**").size.should eq(count), links
+    end
+  end
+
+  it "keeps an uploader beside a post holding another post's dated bookmark linked through the topic page" do
+    ["<aside id='p57'><a class='post-title' rel='bookmark' href='./viewtopic.php?p=57#p57'>Original submission <time datetime='2024-04-27'>April 27</time></a></aside>",
+     "<a rel='bookmark' id='p57' href='./viewtopic.php?p=57'>Original submission <time datetime='2024-04-27'>April 27</time></a>",
+     "<a rel='bookmark' id='p57' href='./viewtopic.php?p=%35%37'>Original submission <time datetime='2024-04-27'>April 27</time></a>",
+     "<a rel='bookmark' id='p57' href='/posts/57/?view=full'>Original submission <time datetime='2024-04-27'>April 27</time></a>",
+     "<a rel='bookmark' id='p57' href='./viewtopic.php?p=57#reply'>Original submission <time datetime='2024-04-27'>April 27</time></a>",
+     "<a rel='bookmark' id='p57' href='/topic/12-pressure/?do=findComment&amp;comment=57'>Original submission <time datetime='2024-04-27'>April 27</time></a>",
+     "<a rel='bookmark' id='p57' href='/posts/57/'>Original submission <time datetime='2024-04-27'>April 27</time></a>"].each do |bookmark|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' aria-label='Report uploader'><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>#{bookmark}</div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>" \
+             "<p>The pressure report was first circulated to the lab here.</p></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n"), bookmark
+    end
+  end
+
+  it "reads CURIE prefixes holding a middle dot, an undertie or a zero-width joiner as their own bindings" do
+    ["col·lega", "mem‿ber", "mem\u200Cber", "\u200Dmember", "mem\u0387ber"].each do |prefix|
+      html = "<!doctype html><html><head><meta charset='utf-8'><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><b class='username' typeof='foaf:Person' prefix='#{prefix}: https://uploads.example/members/' about='[#{prefix}:wren]'>" \
+             "<span property='foaf:name'>Wren Baker</span></b><a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+             "<div class='col postbody'><span typeof='foaf:Person' prefix='#{prefix}: https://forum.example/users/' about='[#{prefix}:wren]'>" \
+             "<span class='username' property='foaf:name'>Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n"), prefix
+    end
+  end
+
+  it "reads an uppercase author relation beside the posting name as its profile link" do
+    ["AUTHOR", "nofollow AuThOr"].each do |rel|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/members/92'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'><a rel='#{rel}' aria-label='Posting member profile' href='/members/72'><img src='/avatar72.jpg'></a>" \
+             "<span class='username'>Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), rel
+    end
+  end
+
+  it "reads a panel's member number from SMF routes and user_id parameters" do
+    ["./index.php?action=profile;u=92", "/member.php?92-Wren-Baker", "./memberlist.php?mode=viewprofile&amp;user_id=92", "./memberlist.php?mode=viewprofile&amp;id=72&amp;u=92"].each do |href|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='post' id='p3'><div class='inner'><dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span>" \
+             "<a rel='author' href='#{href}'>Forum profile</a></dt></dl><div class='col postbody'><b class='username' data-member-id='72'>Wren Baker</b> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").scan("**Wren Baker**").size.should eq(2), href
+    end
+  end
+
+  it "keeps an uploader beside a post holding another post's dated permalink as its own bookmark" do
+    [%w[p57 ./viewtopic.php?p=57#p57], %w[p57 #p%35%37], ["p57", "./viewtopic.php?p=57#p57 "], %w[post57 showthread.php?p=57#post57],
+     %w[p57 ./viewtopic.php?p=057], %w[p057 /posts/57/], %w[p003 https://archive.example/viewtopic.php?p=003]].each do |id, href|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' aria-label='Report uploader'><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>" \
+             "<a rel='bookmark' id='#{id}' href='#{href}'>Original submission <time datetime='2024-04-27'>April 27</time></a></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>" \
+             "<p>The pressure report was first circulated to the lab here.</p></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n"), href
+    end
+
+    link = "<a rel='bookmark' href='showthread.php?p=57#post57'>Original submission <time datetime='2024-04-27'>April 27</time></a>"
+    [link.sub("<a ", "<a class='postcounter' name='post57' "), "<div id='post57'>#{link}</div>", "<div id='p57'>#{link}</div>", "<span id='post57'>#{link}</span>",
+     "<div id='post57'>Originally #{link}</div>", "<div id='post57'><span>#57</span> #{link}</div>",
+     "<span id='post57'>Original submission <a href='showthread.php?p=57#post57'><img src='/viewpost.gif' alt='View Post'></a></span>",
+     "<span id='p57'><a href='showthread.php?p=57#post57'><img src='/x.png'></a>#{link}</span>",
+     "<div id='post57'><a rel='bookmark' aria-label='Original submission' href='showthread.php?p=57#post57'><svg><path d='M0 0'></path></svg></a></div>",
+     "<div id='post57'><a rel='bookmark' href='showthread.php?p=57#post57'><span class='sr-only'>Permalink to the original post</span></a> <time datetime='2024-04-27'>April 27</time></div>",
+     "<div id='post57'>Original submission in the laboratory's public pressure report archive #{link}</div>",
+     "<div id='post57'><a rel='bookmark' href='showthread.php?p=57#post57'>#57</a> <a rel='bookmark' href='showpost.php?p=57'><time datetime='2024-04-27'>April 27</time></a></div>",
+     "<a name='pid57' id='pid57'></a><div class='float_right'><strong><a href='post-57.html#pid57' title='Source report'>#57</a></strong></div>",
+     link.sub("<a ", "<a class='postcounter' name='post-57' ").sub("#post57", "#post-57"),
+     link.sub("<a ", "<a class='postcounter' id='p3' name='post57' "),
+     link.sub("<a ", "<a class='postcounter' name='post3' ").sub("showthread.php?p=57#post57", "https://archive.example/showthread.php?p=3#post3"),
+     link.sub("<a ", "<a class='postcounter' name='post3' ").sub("showthread.php?p=57#post57", "https://example.com/archive/showthread.php?p=3#post3"),
+     link.sub("<a ", "<a class='postcounter' name='post3' ").sub("showthread.php?p=57#post57", "/old/showthread.php?p=3#post3"),
+     link.sub("<a ", "<a class='postcounter' id='post3' ").sub("showthread.php?p=57#post57", "https://archive.example/showthread.php?p=3")].each do |mark|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' aria-label='Report uploader'><b itemprop='name'>Wren Baker</b></div>" \
+             "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>#{mark}</div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>" \
+             "<p>The pressure report was first circulated to the lab here.</p></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n"), mark
+      next unless mark.include?("archive.example")
+
+      Nokodown.to_markdown(html).should include("submitted by\n\n**Wren Baker**\n\n"), mark
+    end
+  end
+
+  it "keeps a signing date beside a theme's author line dated by microdata or followed by the post's time" do
+    ["<h3><b class='username'>Wren Baker</b> <span itemprop='datePublished' content='2024-05-03'>May 3, 2024</span></h3><p class='author'>Graph prepared by Fern.</p>We checked the pressure at dawn and at noon.",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <a class='posted-on' href='#p87'><time>May 3, 2024</time></a><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <a class='posted-on' href='#p87'><span>Posted </span><time>May 3, 2024</time></a><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <a class='posted-on' href='#p87'> <span>#87</span><time>May 3, 2024</time></a><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <a class='posted-on' href='#p87'><span>Originally published on </span><time>May 3, 2024</time></a><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <a class='posted-on' href='#p87'><span>Ursprünglich veröffentlicht am </span><time>May 3, 2024</time></a><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='posted-on'><span>Posted </span><time>May 3, 2024</time></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'>Posted <div><time datetime='2024-05-03'>May 3, 2024</time></div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <header><p class='posted-on'>Posted <time datetime='2024-05-03'>May 3, 2024</time></p></header><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><div class='published'>Posted <time datetime='2024-05-03'>May 3, 2024</time></div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <header><div class='content'>Posted <time>May 3, 2024</time></div></header><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='content'>Posted <time datetime='2024-05-03'>May 3, 2024</time></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div>UTC</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div>CEST (UTC+2)</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div>Europe/Paris</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div>+02:00</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>Z</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>U.T.C.</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>Eastern Daylight Time</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>local time</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>Time zone: UTC</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <div class='post-date'><p>Posted <time datetime='2024-05-03'>May 3, 2024</time></p><div class='timezone'>America/New_York</div></div><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <header><div class='icon'><svg><path d='M0 0'></path></svg></div><p class='posted-on'>Posted <time datetime='2024-05-03'>May 3, 2024</time></p></header><p>We checked the pressure at dawn and at noon.</p>",
+     "<h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> <span itemprop='datePublished' content='2024-05-03'>May 3, 2024</span><p>We checked the pressure at dawn and at noon.</p>"].each do |body|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><h1>Staff availability</h1><div class='post' id='p87'><div class='inner'>" \
+             "<dl class='postprofile' id='profile87'><dt><a href='/members/72'>Wren Baker</a></dt><dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl>" \
+             "<div class='col postbody'>#{body}</div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("Signed April 27, 2024"), body
+    end
+  end
+
+  it "keeps an uploader whose number differs from the post's author links, avatar pages or route parameters" do
+    profile = ->(links) { "<dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span>#{links}</dt></dl>" }
+    byline = "<b class='username' data-member-id='72'>Wren Baker</b>"
+    [[profile.call("<a rel='author' href='./index.php?action=profile;u=92'>Forum profile</a>"),
+      "<span class='post-byline'><a rel='author' href='./index.php?action=profile;u=92'><img src='/a.jpg'></a><a rel='author' href='./index.php?action=profile;u=72'><img src='/b.jpg'></a><span class='username' data-member-id='72'>Wren Baker</span></span>"],
+     [profile.call("<a rel='author' href='/members/92'>Forum profile</a>"),
+      "<span class='post-byline'><a rel='author' href='/members/92'><img src='/a.jpg'></a><a rel='author' href='https://uploads.example/members/92'><img src='/b.jpg'></a><span class='username' data-member-id='72'>Wren Baker</span></span>"],
+     [profile.call("<a rel='author' href='./index.php?action=profile;u=92'>Forum profile</a>"),
+      "<span class='post-byline'><a rel='author' href='./index.php?action=profile;u=72'><img src='/a.jpg'></a><a rel='author' href='./index.php?action=profile;u=92'><img src='/b.jpg'></a><span class='username'>Wren Baker</span></span>"],
+     [profile.call("<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/media/wren-avatar.png'><img src='/media/wren-avatar.png'></a>"), byline],
+     [profile.call("<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/users/72/photos/wren.avif'><img src='/media/wren-avatar.png'>View profile photo</a>"), byline],
+     [profile.call("<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a><a href='/users/72/photos/wren.jxl'><img src='/media/wren-avatar.png'>View profile photo</a>"), byline],
+     [profile.call("<a rel='author' href='/profile/92-wren-baker/?id=72'>Forum profile</a>"), byline],
+     [profile.call("<a rel='author' href='/profile/92-wren-baker/#?id=72'>Forum profile</a>"), byline],
+     [profile.call("<a rel='author' href='/member.php?92-wren-baker&amp;id=72'>Forum profile</a>"), byline]].each do |panel, name|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='post' id='p3'><div class='inner'>#{panel}<div class='col postbody'>#{name} <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), panel
+    end
+  end
+
+  it "keeps an uploader whose profile link the post's source cites beside another forum's or directory entry's" do
+    [%w[https://uploads.example/members/72 https://forum.example/members/72],
+     %w[/archive/?author=72 /community/?author=72],
+     %w[/archive/members/72 /community/members/72],
+     %w[/people?name=wren-baker /people?name=wren-lab],
+     %w[/staff#wren-baker /staff#wren-lab]].each do |source, poster|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='#{source}'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'><cite>Source: <a rel='AUTHOR' href='#{source}'>original author</a></cite>" \
+             "<a rel='author' aria-label='Posting member profile' href='#{poster}'><img src='/avatar72.jpg' alt=''></a><span class='username'>Wren Baker</span></span> " \
+             "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), poster
+    end
+  end
+
+  it "keeps an uploader whose profile the post's byline sets beside a cited posting account's or another installation's" do
+    html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+           "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/directory/members/92'>Forum profile</a></div>" \
+           "<div class='col postbody'><span class='post-byline'><a rel='author' href='/directory/members/92' aria-label='Original uploader profile'><img src='/a.jpg'></a>" \
+           "<cite itemprop='author'><a rel='author' href='/directory/members/72' aria-label='Posting account profile'><img src='/b.jpg'></a></cite><span class='username'>Wren Baker</span></span> " \
+           "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+
+    avatar = "<a rel='author' aria-label='Posting member profile' href='/community/memberlist.php?mode=viewprofile&amp;u=72'><img src='/avatar72.jpg' alt=''></a>"
+    ["<cite class='fn'>#{avatar}<span class='username'>Wren Baker</span></cite>", "<cite class='fn'>#{avatar}</cite><span class='username'>Wren Baker</span>",
+     "<cite class='fn'><cite itemprop='author'>#{avatar}</cite><span class='username'>Wren Baker</span></cite>", "<cite class='username'>#{avatar}Wren Baker</cite>",
+     "<cite><span>Original source: <a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92' aria-label='Original uploader profile'><img src='/source.jpg' alt=''></a></span> " \
+     "<span class='username' itemprop='author'>Wren Baker</span></cite>",
+     "<cite class='post-byline'><span>Source: <a rel='AUTHOR' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'>original author</a></span>#{avatar}<span class='username'>Wren Baker</span></cite>",
+     "<cite class='post-source' aria-label='Original uploader'><a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt=''></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<cite><a rel='author' title='Original uploader' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt=''></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<span id='origin-label'>Original submitter</span><cite aria-labelledby='origin-label'><a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt=''></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<span id='origin-note'>Original uploader</span><cite><a rel='author' aria-describedby='origin-note' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt=''></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<cite aria-description='Original uploader'><a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt=''></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<cite><a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><img src='/source.jpg' alt='' title='Original uploader'></a></cite><span class='username' itemprop='author'>Wren Baker</span>",
+     "<cite><a rel='author' aria-label='Original uploader' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'><svg aria-hidden='true'><use href='#source'></use></svg></a></cite><span class='username' itemprop='author'>Wren Baker</span>"].each do |byline|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><a href='/pressure.pdf'>Pressure report</a> submitted by<div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/archive/memberlist.php?mode=viewprofile&amp;u=92'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'>#{byline}</span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), byline
+    end
+
+    [%w[/archive/?author=72 /community/?author=72],
+     %w[/members/archive/?author=72 /members/community/?author=72],
+     %w[/members/archive/members/72 /members/community/members/72],
+     %w[/profile/archive/memberlist.php?u=72 /profile/community/memberlist.php?u=72],
+     %w[/apps/school.php/archive/memberlist.php?u=72 /apps/laboratory.php/archive/memberlist.php?u=72],
+     %w[/index.php?route=/assembly/users/72 /index.php?route=/workshop/users/72],
+     %w[/app/assembly.php?u=72 /app/workshop.php?u=72],
+     %w[/app/assembly.php/members/72 /app/workshop.php/members/72],
+     %w[/app/portal.php/memberlist.php?u=72 /app/board.php/memberlist.php?u=72],
+     %w[/boards/current.dev?author=72 /boards/legacy.dev?author=72],
+     %w[/boards/3.2?author=72 /boards/3.3?author=72],
+     %w[/boards/3.2?route=/users/72 /boards/3.3?route=/users/72],
+     %w[/users/314/archive/memberlist.php?u=72 /users/315/community/memberlist.php?u=72],
+     %w[/boards/3.2/members/wren.72/ /boards/3.3/members/wren.72/],
+     %w[/community/archive.2023/u/72 /community/archive.2024/u/72],
+     %w[/directory#/archive/users/72 /directory#/community/users/72]].each do |source, other|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='#{source}'>Forum profile</a></div>" \
+             "<div class='col postbody'><span class='post-byline'><a rel='author' href='#{source}' aria-label='Profile'><img src='/a.jpg'></a>" \
+             "<a rel='author' href='#{other}' aria-label='Alternate profile'><img src='/b.jpg'></a><span class='username' data-member-id='72'>Wren Baker</span></span> " \
+             "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), other
+    end
+  end
+
+  it "drops a duplicate name whose profile aliases spell one board's member through its script or escapes" do
+    [%w[/community/index.php?/profile/72-wren/ /community/index.php/profile/72-wren/],
+     %w[/community/index.php?u=72 /community/app.php/u/72],
+     %w[/community/%6dembers/72 /community/members/72]].each do |profile, alias_href|
+      html = "<!doctype html><meta name='generator' content='XenForo'><title>Starter</title><main><article class='message'><div class='user-info'>" \
+             "<a class='username' href='#{profile}'>Wren</a></div><header><span class='byline'><a href='#{profile}' rel='author' aria-label='Profile'><img src='/avatar.png'></a>" \
+             "<a href='#{alias_href}' aria-label='Profile photo' rel='author'><img src='/photo.png'></a><span class='username'>Wren</span></span> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The starter doubled in volume overnight after its second feeding on the kitchen counter.</p></article><article class='message'><header>" \
+             "<a class='username' href='/members/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header><p>A second feeding in a clean jar helped mine recover overnight too.</p></article></main>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").scan("**Wren**").size.should eq(1), alias_href
+    end
+  end
+
+  it "keeps an uploader whose unnumbered profile the post's source cites beside the post's account id" do
+    ["", "<a href='./ucp.php?i=pm&amp;mode=compose&amp;u=92'>Send private message</a>"].each do |pm|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+             "<div class='postprofile'><span class='username'>Wren Baker</span><a rel='author' href='/staff/wren-baker'>Forum profile</a>#{pm}</div>" \
+             "<div class='col postbody'><span class='post-byline'><cite>Source: <a rel='AUTHOR' href='/staff/wren-baker'>original author</a></cite>" \
+             "<span class='username' data-member-id='72'>Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+             "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), pm
+    end
+  end
+
+  it "keeps an uploader whose panel numbers another member beside a post's account id and matching profile link" do
+    ["<a href='./ucp.php?i=pm&amp;mode=compose&amp;u=92'>Send private message</a>",
+     "<a href='./memberlist.php?mode=viewprofile&amp;u=92'>Member details</a>",
+     "<a href='./search.php?author_id=92'>Find posts by this member</a>"].each do |link|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><a href='/pressure.pdf'>Pressure report</a> submitted by<div class='post' id='p3'><div class='inner'>" \
+             "<dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span></dt><dd class='profile-contact'>#{link}</dd></dl>" \
+             "<div class='col postbody'><a class='username' data-member-id='72' href='/members/72'>Wren Baker</a> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024"), link
+    end
+  end
+
+  it "keeps an uploader whose panel relates the name to one CURIE spelling under another binding" do
+    html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p><div>" \
+           "<div class='postprofile'><span typeof='foaf:Person' prefix='account: https://example.com/board/people/' about='[account:wren]' vocab='http://xmlns.com/foaf/0.1/'>" \
+           "<span rel='knows' prefix='account: https://example.com/uploads/people/' resource='[account:wren]'><b property='foaf:name' class='username'>Wren Baker</b></span></span>" \
+           "<a href='mailto:uploader@example.com'>uploader@example.com</a></div>" \
+           "<div class='col postbody'><a class='username' href='https://example.com/board/people/wren'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div>" \
+           "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("submitted by\n\n**Wren Baker**\n\n**Wren Baker** · May 3, 2024")
+  end
+
+  it "reads a router's route only where it routes, and an escaped or searched one only to doubt the panel" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user%2F92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/all?q=user/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/search.php?rest_route=/wp/v2/users/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="https://directory.example/department/index.php?q=user%2F92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/search/?q=user/72&amp;type=posts">Find my reports mentioning user/72</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with a legacy, bracketed or spelled-out time zone" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>Etc/GMT+11</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>UTC+05:30 (India)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>Central European Summer Time (CEST)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Central European Summer Time (CEST)
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">Etc/GMT+5</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside another post's bookmark given by an icon, an empty named anchor or an underscored id" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><a href="showthread.php?p=57#post57" aria-label="Original submission"><svg viewBox="0 0 16 16"><path d="M1 0"/></svg></a><a href="#toolbar"></a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a name="pid57"></a><div class="float_right"><strong><a href="/archive/thread-4-post-57.html#pid57">#57</a></strong></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        **[#57](https://example.com/archive/thread-4-post-57.html#pid57)**
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post_57"><a href="showthread.php?p=57#post_57">Original submission</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original submission](https://example.com/threads/showthread.php?p=57#post_57)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a rel="bookmark" href="showthread.php?p=57#post57">Original submission</a><a rel="attachment" href="/pressure.pdf" aria-label="Download original PDF"><img src="/pdf.png" alt="PDF"></a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://example.com/threads/showthread.php?p=57#post57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="pid57"></a><a rel="bookmark" href="post-57.html#pid57">Original submission</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://example.com/threads/post-57.html#pid57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside a counter linking to a board in a folder below the page's" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a name="post3" href="/threads/archive/showthread.php?p=3#post3"><time>April 27</time></a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [April 27](https://example.com/threads/archive/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3" rel="bookmark" href="https://example.com/board/archive/showthread.php?p=3#post3">Original submission on the retired board <time datetime="2024-04-27">April 27</time></a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission on the retired board April 27](https://example.com/board/archive/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3" rel="bookmark" href="https://example.com/archive/showthread.php?p=3#post3">University archive (2003) <time datetime="2024-04-27">April 27</time></a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [University archive (2003) April 27](https://example.com/archive/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "drops the poster's duplicate name beside a page counter whose links carry its number as a page" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!doctype html><meta name="generator" content="XenForo"><title>Starter</title><main><article class="message" id="p3"><div class="user-info"><a class="username" href="/members/72">Wren</a></div><header><span class="byline"><cite ><a href="/members/72" rel="author" ><img src="/avatar.png" alt="View Wren’s profile"></a></cite><span class="username">Wren</span></span> <time datetime="2024-05-03">May 3, 2024</time></header><p>The starter doubled in volume overnight after its second feeding on the kitchen counter.</p><span id="post57"><a href="?page=57">Page 57</a></span></article><article class="message"><header><a class="username" href="/members/fern">Fern</a> <time datetime="2024-05-05">May 5, 2024</time></header><p>A second feeding in a clean jar helped mine recover overnight too.</p></article></main>
+        HTML
+        # Starter
+
+        **Wren** · May 3, 2024
+
+        The starter doubled in volume overnight after its second feeding on the kitchen counter.
+
+        [Page 57](https://example.com/threads/starter?page=57)
+
+        **Fern** · May 5, 2024
+
+        A second feeding in a clean jar helped mine recover overnight too.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!doctype html><meta name="generator" content="XenForo"><title>Starter</title><main><article class="message" id="p3"><div class="user-info"><a class="username" href="/members/72">Wren</a></div><header><span class="byline"><cite ><a href="/members/72" rel="author" ><img src="/avatar.png" alt="View Wren’s profile"></a></cite><span class="username">Wren</span></span> <time datetime="2024-05-03">May 3, 2024</time></header><p>The starter doubled in volume overnight after its second feeding on the kitchen counter.</p><span id="post57"><a href="?page=57">Page 57</a> <a href="?page=57&amp;format=print">Print page</a></span></article><article class="message"><header><a class="username" href="/members/fern">Fern</a> <time datetime="2024-05-05">May 5, 2024</time></header><p>A second feeding in a clean jar helped mine recover overnight too.</p></article></main>
+        HTML
+        # Starter
+
+        **Wren** · May 3, 2024
+
+        The starter doubled in volume overnight after its second feeding on the kitchen counter.
+
+        [Page 57](https://example.com/threads/starter?page=57) [Print page](https://example.com/threads/starter?page=57&format=print)
+
+        **Fern** · May 5, 2024
+
+        A second feeding in a clean jar helped mine recover overnight too.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose profile is on another board on this host, or on a named host without the page's URL" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="https://example.com/archive/user-72.html"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', nil, <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="https://otherforum.example/member/user-72.html"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Local member details</a><a rel="author" href="https://example.com/archive/user-72.html">Original uploader on the archived board</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', nil, <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://board.example/community/memberlist.php?mode=viewprofile&amp;u=92">Local member details</a><a rel="author" href="https://partner.example/user-72.html">Partner forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps two boards' members whose path-info routes go through two board scripts" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/app/portal.php/memberlist.php/members/72">Forum profile</a></div><div class="col postbody"><span class="post-byline"><a rel="author" href="/app/portal.php/memberlist.php/members/72" aria-label="Profile"><img src="/a.jpg"></a><a rel="author" href="/app/board.php/memberlist.php/members/72" aria-label="Alternate profile"><img src="/b.jpg"></a><span class="username" data-member-id="72">Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/apps/forum.php/index.php/users/72">High school archive account</a></div><div class="col postbody"><span class="post-byline"><a rel="author" href="/apps/forum.php/index.php/users/72" aria-label="High school account"><img src="/a.jpg"></a><a rel="author" href="/apps/community.php/index.php/users/72" aria-label="Community college account"><img src="/b.jpg"></a><span class="username" data-member-id="72">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose cite is labelled by hidden text, an image's alt or an SVG's title" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span hidden id="source-credit">Original uploader</span><cite aria-labelledby="source-credit"><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><svg><title>Original uploader</title><path d="M1 0"/></svg></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        # Original uploader
+
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden>Original submitter</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="source-credit"><img src="/source.jpg" alt="" ></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit"><img src="/credit.png" alt="Original uploader"></span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="source-credit"><img src="/source.jpg" alt="" ></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden>Original uploader</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="source-credit"><img src="/source.jpg" alt="" ></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a colleague related through an RDFa link element in the name" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link property="foaf:homepage" href="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose profile's board has two hosts, or whose panel links to another host" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://example.com/board/memberlist.php?u=92">Local member details</a><a rel="author" href="https://partner.example/user-72.html">Partner forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://reader.example/board/topic", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://example.com/board/memberlist.php?u=92">Local member details</a><a rel="author" href="https://partner.example/user-72.html">Partner forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://reader.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a query-only profile link's route against the page's path" do
+    [
+      [<<~'HTML', "https://example.com/search", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="?q=user/72">Find my reports</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with a Windows time zone name" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">(UTC+05:30) Chennai, Kolkata</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        (UTC+05:30) Chennai, Kolkata
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside another post's permalink with a long caption, or an archive's script in a parent folder" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><div id="post57"><p>First published by the submitting member in the following permanent record of the original report.</p><a rel="bookmark" href="showthread.php?p=57#post57">Original submission</a></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        First published by the submitting member in the following permanent record of the original report.
+
+        [Original submission](https://example.com/threads/showthread.php?p=57#post57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3" rel="bookmark" href="https://example.com/showthread.php?p=3#post3">University archive (2003) <time datetime="2024-04-27">April 27</time></a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [University archive (2003) April 27](https://example.com/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a router's member over a member route in the link's or the page's path" do
+    [
+      [<<~'HTML', "https://example.com/users/72/threads", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/users/72/threads", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/users/72/threads?q=user/92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside a front controller's search or lookup holding a member route" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/index.php?app=core&amp;module=search&amp;controller=search&amp;q=user/72&amp;type=posts">Find my reports mentioning user/72</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/index.php?q=user/72&amp;rest_route=/wp/v2/users/92">Find my reports mentioning user/72</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside an archive's permalink with the post's own number or another post's mark" do
+    [
+      [<<~'HTML', "https://example.com/current/showthread.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a name="post3" rel="bookmark" href="/showthread.php?p=3#post3">Original report #3</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a name="post3" rel="bookmark" href="/current/archive/posts/3#post3">Original report #3</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/current/archive/posts/3#post3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a name="pid3"></a><p><a href="/archive/showthread.php?p=3">Original submission #3</a></p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original submission #3](https://example.com/archive/showthread.php?p=3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><a id="post_57" href="?page=57#post3">Press report pagination</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Press report pagination](https://example.com/threads/starter?page=57#post3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><a rel="bookmark" href="/archive/showthread.php?p=57#post57"><svg><title>View original post 57</title><path d="M1 0"/></svg></a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        # View original post 57
+
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose profile is on another installation of the page's host" do
+    [
+      [<<~'HTML', "https://example.com/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/archive/members/wren.72/"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="/research/memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/archive/user-72.html"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a cite's hidden description and a label beside its link" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span hidden id="source-credit">Original uploader</span><cite><a aria-describedby="source-credit" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span hidden id="source-credit"><img src="/source.svg" alt="Original uploader">Wren Baker</span><cite aria-labelledby="source-credit"><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a colleague named by an RDFa resource" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link property="foaf:homepage" resource="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><meta property="foaf:name" resource="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a localized time zone or a zone's punctuated place" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>(UTC-06:00) Guadalajara, Ciudad de México, Monterrey</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        (UTC-06:00) Guadalajara, Ciudad de México, Monterrey
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>UTC-03:30 (St. John’s)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+  it "reads a route given as a query, not the mount's or the page's member number" do
+    [
+      [<<~'HTML', "https://example.com/u/72/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/u/72/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?members/wren.92/">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/u/72/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?id=92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/profile/72-wren/content/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="?id=92">Find my reports mentioning user/72</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads WordPress's rest_route over q and doubts a router parameter repeated with two members" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/search/index.php?q=user/72&amp;rest_route=/wp/v2/users/92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/72&amp;q=user/92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside a captioned permalink with a file link or an icon-only permalink" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><div id="post57"><p>This archived submission identifies the original report uploader.</p><a rel="bookmark" href="showthread.php?p=57#post57">Original submission</a><a rel="attachment" href="/report.pdf">PDF</a></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        This archived submission identifies the original report uploader.
+
+        [Original submission](https://example.com/current/showthread.php?p=57#post57)[PDF](https://example.com/report.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><div id="post57"><p>First published by the submitting member in the following permanent record of the original report.</p><a rel="bookmark" href="showthread.php?p=57#post57">Original submission</a><a href="printthread.php?t=71">Printer version</a></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        First published by the submitting member in the following permanent record of the original report.
+
+        [Original submission](https://example.com/board/showthread.php?p=57#post57)[Printer version](https://example.com/board/printthread.php?t=71)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a rel="bookmark" href="showthread.php?p=57#post57"><svg role="img"><title>Original report permalink</title><use href="#permalink"></use></svg></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        # Original report permalink
+
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin-label">Original report permalink</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a rel="bookmark" href="showthread.php?p=57#post57" aria-labelledby="origin-label"><i class="icon icon-link" aria-hidden="true"></i></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside an empty named anchor and a permalink spelling its number another way" do
+    [
+      [<<~'HTML', "https://reader.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="pid57"></a><a rel="bookmark" href="https://retired.example/topic/19-pressure/?do=findComment&amp;comment=57">Original submission</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://reader.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/topic/19-pressure/?do=findComment&comment=57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="pid57"></a><a rel="bookmark" href="/index.php?topic=409.msg57#msg57">Original submission</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://example.com/index.php?topic=409.msg57#msg57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="pid57"></a><a rel="bookmark" href="/t/report/31/57">Original submission</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://example.com/t/report/31/57)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose profile link is an activity page under a member route" do
+    [
+      [<<~'HTML', "https://example.com/profile/72-wren/content/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="./memberlist.php?mode=viewprofile&amp;u=92">Member details</a><a rel="author" href="/profile/72-wren/content/?tab=files">Find my reports mentioning user/72</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a cite's label from an accessible name before its text, and from a title" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="source-credit"><img src="/source.jpg" alt="" ></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><svg aria-describedby="source-credit"><use href="#icon"></use></svg></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span role="img" title="Original uploader" id="source-credit"></span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="source-credit"><img src="/source.jpg" alt="" ></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><svg title="Original uploader"><use href="#icon"></use></svg></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a tzdb link name or a zero offset" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">Etc/GMT0</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">Japan</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">GB-Eire</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">(UTC-03:00) Brasília</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader whose icon cite names the poster beside a source description" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a aria-labelledby="cite-own" aria-describedby="source-credit" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a aria-labelledby="cite-own" aria-details="cite-different" aria-describedby="source-credit" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><cite><a aria-labelledby="cite-own" aria-describedby="source-credit" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span id="cite-own" class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "doubts a Drupal q repeated with a member route and another value" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/72&amp;q=search/node/pump"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/72&amp;q="><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/72&amp;q[]=user/92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a router's member route over a member parameter beside it" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?rest_route=/wp/v2/users/92&amp;author=72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/92&amp;u=72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?members/wren.92/&amp;u=72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps two boards mounted under one numbered folder apart" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/u/72/west/index.php?members/wren.72/">Forum profile</a></div><div class="col postbody"><span class="post-byline"><a rel="author" href="/u/72/west/index.php?members/wren.72/" aria-label="Profile"><img src="/a.jpg"></a><a rel="author" href="/u/72/east/index.php?members/wren.72/" aria-label="Alternate profile"><img src="/b.jpg"></a><span class="username" data-member-id="72">Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/u/72/west/index.php?/profile/72-wren/">Forum profile</a></div><div class="col postbody"><span class="post-byline"><a rel="author" href="/u/72/west/index.php?/profile/72-wren/" aria-label="Profile"><img src="/a.jpg"></a><a rel="author" href="/u/72/east/index.php?/profile/72-wren/" aria-label="Alternate profile"><img src="/b.jpg"></a><span class="username" data-member-id="72">Wren Baker</span></span> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an archived uploader beside local links carrying the number as a topic, member or offset" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/viewtopic.php?t=3">Back to live topic</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Back to live topic](https://example.com/current/viewtopic.php?t=3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/memberlist.php?u=3">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Uploader profile](https://example.com/current/memberlist.php?u=3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/viewtopic.php?start=3#p1">Page start</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Page start](https://example.com/current/viewtopic.php?start=3#p1)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an archived uploader beside a captioned permalink and another post's permalink" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><div id="post57"><p>Here is the long caption for this archived original submission together with a link to the subsequent conversation about how it was archived.</p><a rel="bookmark" href="/archive/showthread.php?p=57#post57">Original report #3</a><a rel="bookmark" href="/current/viewtopic.php?p=88#p88">Follow-up comment</a></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Here is the long caption for this archived original submission together with a link to the subsequent conversation about how it was archived.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=57#post57)[Follow-up comment](https://example.com/current/viewtopic.php?p=88#p88)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an archived uploader beside an icon permalink labelled by title or reference" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><a href="/archive/showthread.php?p=57#post57"><svg role="img" title="Original report 57"><path d="M1 0"/></svg></a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><span id="original-report-icon" class="sr-only">Original report 57</span><a href="/archive/showthread.php?p=57#post57"><svg role="img" aria-labelledby="original-report-icon"><path d="M1 0"/></svg></a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><span id="original-report-icon" class="sr-only">Original report 57</span><a href="/archive/showthread.php?p=57#post57"><svg role="img" aria-details="original-report-icon"><path d="M1 0"/></svg></a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a zone whose place has lowercase particles" do
+    [
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>UTC+00:00 (Côte d’Ivoire)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        UTC+00:00 (Côte d’Ivoire)
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>UTC+03:00 (São Tomé and Príncipe)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        UTC+03:00 (São Tomé and Príncipe)
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader beside a profile tab or sort link on the member's own page" do
+    [
+      [<<~'HTML', "https://example.com/board/profile/92-wren/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?tab=about">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/members/wren.92/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?sort=recent">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/user/92", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?tab=about">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads router parameters case-sensitively and drops an empty REST route" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/92&amp;rest_route=">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/92&amp;rest_route=%2F">Uploader profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/92&amp;REST_ROUTE=/wp/v2/users/72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps installations apart by case, router and client-route folders" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://archive.example/index.php#/east/users/92">East campus member details</a><a rel="author" href="https://archive.example/index.php#/west/users/72">West campus directory</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://archive.example/directory#/East/users/92">East campus member details</a><a rel="author" href="https://archive.example/directory#/West/users/72">West campus directory</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://archive.example/West/memberlist.php?u=92">East campus member details</a><a rel="author" href="https://archive.example/west/user-72.html">West campus directory</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an outside-cite icon link's description, references, labelled span and screen-reader text" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a  href="showthread.php?p=57#post57"><svg role="img"><desc>Original submission</desc></svg></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a  href="showthread.php?p=57#post57"><span aria-labelledby="origin"></span></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a  href="showthread.php?p=57#post57"><span role="img" aria-label="Original submission"></span></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a  href="showthread.php?p=57#post57"><span class="sr-only">Original submission</span></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a citation's labelled span icon" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span role="img" aria-label="Original uploader"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span role="img" title="Original uploader"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an uploader labelled by a description or a long second caption" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original uploader</span><span id="credit-name" hidden>Wren Baker</span><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-label="Original uploader" aria-describedby="credit-name"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><div id="post57"><p>This archived submission identifies the original report uploader.</p><a rel="bookmark" href="showthread.php?p=57#post57">Original submission</a><a rel="bookmark" href="/original/posts/83">Revised submission</a></div></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        This archived submission identifies the original report uploader.
+
+        [Original submission](https://example.com/board/showthread.php?p=57#post57)[Revised submission](https://example.com/original/posts/83)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "holds an RDFa resource link or a plain relation under a vocab as metadata" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link rel="foaf:homepage" resource="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link rev="foaf:knows" resource="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link vocab="http://xmlns.com/foaf/0.1/" rel="homepage" href="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a localized or bracketed zone name beside a post's date" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">heure d’été d’Europe centrale</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        heure d’été d’Europe centrale
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">UTC+02:00 (heure de Paris)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        UTC+02:00 (heure de Paris)
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">GMT+02:00 (Europe/Paris)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">UTC+02:00 Europe/Paris</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">توقيت وسط أوروبا الصيفي</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">Mitteleuropäische Sommerzeit</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Mitteleuropäische Sommerzeit
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">中央ヨーロッパ夏時間</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">Центральная Европа, летнее время</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Центральная Европа, летнее время
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an archived permalink counting beside a backlink to the post's empty anchor" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3"></a><a rel="bookmark" href="https://retired.example/showthread.php?p=3#archived">Original submission</a><a class="backlink" href="#post3">Return to source</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/showthread.php?p=3#archived)Return to source
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3"></a><a rel="bookmark" href="https://retired.example/showthread.php?p=3#archived">Original submission</a><a class="backlink" href="showthread.php?p=3#post3">Return to current post</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/showthread.php?p=3#archived)[Return to current post](https://example.com/board/showthread.php?p=3#post3)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="pid3"></a><a rel="bookmark" href="https://retired.example/topic/19-pressure/?do=findComment&amp;comment=3">Original submission</a><a class="backlink" href="#pid3">Return to source</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/topic/19-pressure/?do=findComment&comment=3)Return to source
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=71", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3"></a><a rel="bookmark" href="https://retired.example/showthread.php?p=3#archived">Original submission</a><a class="backlink" href="#top">Back to top</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/showthread.php?p=3#archived)Back to top
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a cite's description and second SVG label apart from its subject's name" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader profile</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a aria-labelledby="cite-own" aria-describedby="source-credit" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a aria-labelledby="cite-own" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><svg role="img" aria-label="Profile photo"><desc>Original submitter</desc></svg></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/threads/starter", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original uploader</span><span id="credit-name" hidden>Wren Baker</span><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-label="Original uploader’s profile" aria-describedby="credit-name"><img src="/source.jpg" alt=""></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="id-name">Wren Baker</span><span hidden id="id-uploader">Original uploader</span><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit" hidden role="img" aria-label="Original uploader">Wren Baker</span><cite ><a aria-label="Wren Baker" aria-description="Original uploader" rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span role="img"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an outside-cite permalink's label references on the link itself" do
+    [
+      [<<~'HTML', "https://example.com/current/showthread.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post57"><span id="original-report-icon" class="sr-only">Original report 57</span><a href="/archive/showthread.php?p=57#post57" aria-labelledby="original-report-icon"><svg aria-hidden="true"><use href="#external"></use></svg></a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a aria-labelledby="origin" href="showthread.php?p=57#post57"><span role="img"></span></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span hidden id="origin">Original submission</span><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><span id="post57"><a aria-label="Original submission" href="showthread.php?p=57#post57"><i class="fa fa-link"></i></a><a rel="attachment" href="/pressure.pdf">Download PDF</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Download PDF](https://example.com/pressure.pdf)
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a profile script's member parameter before any router's" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/memberlist.php?mode=viewprofile&amp;u=92&amp;route=/users/72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/index.php?action=profile;u=92&amp;q=user/72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/92&amp;rest_route=/catalog/superuser/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads encoded, raw and conflicting router parameters as doubt" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/index.php?q=user/72&amp;q%5B%5D=user/92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?q=user/72&amp;q[]=user/92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?route=/users/72&amp;q=user/92">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a fragment or query tab on a member's own profile as that member" do
+    [
+      [<<~'HTML', "https://example.com/board/profile/92-wren/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="#activity">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/members/wren.92/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?idno=72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps two client-routed directories on the page's host apart" do
+    [
+      [<<~'HTML', "https://example.com/directory#/East/topics/45", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a href="https://example.com/directory#/East/users/92">East campus member details</a><a rel="author" href="https://example.com/directory#/West/users/72">West campus directory</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps an archived post's link counting beside a local backlink, search or return URL" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3"></a><a  href="https://retired.example/showthread.php?p=3#archived">Original submission</a><a class="backlink" href="#post3">Return to source</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://retired.example/showthread.php?p=3#archived)Return to source
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/search.php?keywords=post-3">Search the board</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Search the board](https://example.com/current/search.php?keywords=post-3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=81", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/viewtopic.php?t=81&amp;return=/posts/3">Back to live topic</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Back to live topic](https://example.com/current/viewtopic.php?t=81&return=/posts/3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "counts a foreign permalink to the post's own number without a numbered wrapper" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span aria-label="Original submission and uploader"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "holds a plain relation under a page-level RDFa vocab as metadata" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body vocab="http://xmlns.com/foaf/0.1/"><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link rel="homepage" href="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html vocab="http://xmlns.com/foaf/0.1/"><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span prefix="account: https://example.com/board/people/" class="username" typeof="foaf:Person" about="[account:wren]" rel="foaf:knows"><link rel="homepage" href="/people/uploader">Wren Baker</span><a href="mailto:uploader@example.com">uploader@example.com</a></div><div class="col postbody"><a class="username" href="https://example.com/board/people/wren">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads bracketed, localized and right-to-left zone labels beside a post's date" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=81", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>(Europe/Paris)</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">temps universel coordonné</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        temps universel coordonné
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">協定世界時</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">غرينتش+٠١:٠٠</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">GMT-2:30‎‎</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">GMT-2.30</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">GMT+02:00 [Europe/Paris]</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">توقيت وسط أوروبا، التوقيت الصيفي</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        توقيت وسط أوروبا، التوقيت الصيفي
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a nested title inside a cite's link as its label" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader profile</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a aria-labelledby="cite-own"  rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span><b title="Original uploader profile"></b></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads PHP's cast of a profile script's member parameter and phpBB's username lookup" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/memberlist.php?mode=viewprofile&amp;u=%2B92&amp;route=/users/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/memberlist.php?mode=viewprofile&amp;u=%2092&amp;route=/users/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/memberlist.php?mode=viewprofile&amp;u=72&amp;un=WrenUploader"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "cuts a router value's own encoded query" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/index.php?q=user/92&amp;rest_route=/catalog%3Fpath=/users/72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a query-flagged profile beside a router holding another member as doubt" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="https://directory.example/index.php?rest_route=/wp/v2/users/92&amp;u=72&amp;action=profile">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/index.php?q=user/92&amp;u=72&amp;action=profile">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/index.php?rest_route=/wp/v2/users/92&amp;u=72&amp;mode=viewprofile">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/index.php?rest_route=/wp/v2/users/92&amp;mode=viewprofile&amp;author=72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a mixed-case member parameter on a profile script as doubt" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/users/92?user_ID=72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/user/92", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="?user_ID=72">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads any fragment-only link as the member's own page" do
+    [
+      [<<~'HTML', "https://example.com/board/user/92", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="#/activity">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/profile/92-wren/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="#!activity">Forum profile</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "counts a renumbered or numberless archived permalink to another board" do
+    [
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p103" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="https://retired.example/showthread.php?p=3#post3">Original report #3</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://retired.example/showthread.php?p=3#post3)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="https://retired.example/showthread.php?p=57#post57">Original report #57</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #57](https://retired.example/showthread.php?p=57#post57)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=81", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "counts a same-host backlink to another board's post" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>The report was posted today.</p><a name="post3"></a><a  href="https://forum.example/archive/showthread.php?p=3#archived">Original submission</a><a class="backlink" href="#post3">Return to source</a></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original submission](https://forum.example/archive/showthread.php?p=3#archived)Return to source
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a repeated post parameter by its last value and whole name" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/viewtopic.php?p=3&amp;p=678">Back to live post</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Back to live post](https://example.com/current/viewtopic.php?p=3&p=678)[Uploader profile](https://example.com/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=81", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span id="post3"><a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a><a href="/current/viewtopic.php?t=81&amp;redirect_post_id=3">Back to live topic</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3)[Back to live topic](https://example.com/current/viewtopic.php?t=81&redirect_post_id=3)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a cite's hidden tooltip label" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span id="credit-name" hidden>Wren Baker</span><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name"><span class="sr-only">Original uploader</span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with a short aside in any words" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>غرينتش+٠٣٫٣٠</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>EST5EDT,M3.2.0,M11.1.0</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">חתמה בזמן שנקבע</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">St John’s Time</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">שעון מערב ארה״ב</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">за північноамериканським тихоокеанським літнім часом</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        за північноамериканським тихоокеанським літнім часом
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">‎+۰۲:۰۰ گرینویچ</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div class="timezone">America/Toronto / Eastern Time</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        America/Toronto / Eastern Time
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=81", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>דני בדק את השעון לפני הניסוי</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        דני בדק את השעון לפני הניסוי
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a profile script's member value as PHP casts it" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72e1&amp;route=/users/720"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/memberlist.php?mode=viewprofile&amp;u=72.9e1&amp;route=/users/729"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/memberlist.php?mode=viewprofile&amp;u=72e1&amp;route=/users/720" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/member.php?92-Wren&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/wp-json/wp/v2/users/92?mode=viewprofile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads phpBB's username lookup by PHP's parameter names" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;un=WrenUploader"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=%2072&amp;%20un=WrenUploader&amp;route=/users/720"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/memberlist.php?mode=viewprofile&amp;un=WrenUploader" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/memberlist.php?mode=viewprofile&amp;u=72&amp;%20un=WrenUploader" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a fragment-only profile control as doubt" do
+    [
+      [<<~'HTML', "https://forum.example/board/profile/72-wren/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel=author href="#" data-profile="/board/profile/92-wren/">Forum profile</a><a href="/board/profile/92-wren/">Show posts</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/profile/72-wren/", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel=author href="#!" data-profile="/board/profile/92-wren/">Forum profile</a><a href="/board/profile/92-wren/">Show posts</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/memberlist.php?mode=viewprofile&u=72", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="#" data-url="/board/users/92" data-bs-toggle="modal" data-bs-target="#uploader-dialog">Forum profile</a>
+        <a href="./ucp.php?i=pm&amp;mode=compose&amp;u=92">Message uploader</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        <dialog id="uploader-dialog">
+        <a href="/board/users/92">Uploader profile</a>
+        </dialog>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/memberlist.php?mode=viewprofile&u=72", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="#" >Forum profile</a>
+        <a href="./ucp.php?i=pm&amp;mode=compose&amp;u=92">Message uploader</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "counts an archived permalink in other boards' formats" do
+    [
+      [<<~'HTML', "https://forum.example/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/index.php?msg=57">Original report #57</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #57](https://forum.example/archive/index.php?msg=57)[Uploader profile](https://forum.example/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/index.php?app=forums&amp;module=forums&amp;do=findComment&amp;comment=57">Original report #57</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #57](https://forum.example/archive/index.php?app=forums&module=forums&do=findComment&comment=57)[Uploader profile](https://forum.example/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/t/report/188/57">Original report #57</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #57](https://forum.example/archive/t/report/188/57)[Uploader profile](https://forum.example/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card"><div class="card-body"><div class="row"><div class="postprofile" aria-label="Report uploader"><b itemprop="name">Wren Baker</b></div><div class="col postbody"><a class="username">Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p><span><a rel="bookmark" href="/archive/d/188-report/57">Original report #57</a><a href="/members/92">Uploader profile</a></span></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></div><h2>Original submission</h2>The pressure report was first circulated to the lab here.</body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        [Original report #57](https://forum.example/archive/d/188-report/57)[Uploader profile](https://forum.example/members/92)
+
+        Last edited May 6, 2024
+
+        ## Original submission
+
+        The pressure report was first circulated to the lab here.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="https://www.simplemachines.org/community/index.php?msg=4175227">Original report #4175227</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #4175227](https://www.simplemachines.org/community/index.php?msg=4175227) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="https://retired.example/index.php?/topic/9-report/&amp;do=findComment&amp;comment=57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://retired.example/index.php?/topic/9-report/&do=findComment&comment=57) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an archived link strictly and a local link by PHP's names" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/viewtopic.php?p=3&amp;p=57">Original report #57</a>
+        <a href="/current/viewtopic.php?p=3">Back to live post</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/viewtopic.php?p=3&p=57) [Back to live post](https://example.com/current/viewtopic.php?p=3) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/viewtopic.php?redirect_post_id=3&amp;p=57">Original report #57</a>
+        <a href="/current/viewtopic.php?p=3">Back to live post</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/viewtopic.php?redirect_post_id=3&p=57) [Back to live post](https://example.com/current/viewtopic.php?p=3) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a>
+        <a href="/current/viewtopic.php?p=3&amp;p&amp;t=678">Back to live post</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3) [Back to live post](https://example.com/current/viewtopic.php?p=3&p&t=678) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a cited profile image's text alternative as its label" do
+    [
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader profile</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a   rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span class="sr-only"><img alt="Original uploader" src="/pixel.png"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/community/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><span id="source-credit">Original uploader profile</span><span hidden id="cite-own">Wren Baker</span><span hidden id="cite-different">Different uploader</span><cite><a   rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92"><span class="sr-only"><img alt="" title="Original uploader" src="/pixel.png"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Original uploader" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><span id="credit-name" hidden>Wren Baker</span><a href="/pressure.pdf">Pressure report</a> submitted by<div><div class="postprofile"><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a></div><div class="col postbody"><span class="post-byline"><cite ><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name"><span class="sr-only"><img alt="Original uploader" src="/uploader.svg"></span></a></cite><span class="username" itemprop="author">Wren Baker</span></span> <time>May 3, 2024</time><p>The report was posted today.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with long or nested asides" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>Hora d’Antàrtida i de les Terres Australs Antàrtiques Franceses</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Hora d’Antàrtida i de les Terres Australs Antàrtiques Franceses
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div>Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <div class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</div>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <div>
+        <div>Original measurement was recorded in the south lab.</div>
+        <div>Calibration was due the next day.</div>
+        </div>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Original measurement was recorded in the south lab.
+
+        Calibration was due the next day.
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div><div><span itemprop="datePublished">June 2</span></div></div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><h1>Staff availability</h1><div class="post" id="p87"><div class="inner"><dl class="postprofile" id="profile87"><dt><a href="/members/72">Wren Baker</a></dt><dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd></dl><div class="col postbody"><h3>Graph availability</h3><p class="author"><a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time></small></p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p><div><time>Signed April 27, 2024</time></div></div><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        # Staff availability
+
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a cite whose image text names someone else or a role" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-label="View profile">
+        <img alt="Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" title="View profile">
+        <img alt="Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-label="View profile">
+        <img alt="Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Original uploader&#x27;s profile" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Original uploader’s avatar" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Original uploader’s profile" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a profile script's member parameters by PHP's names" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;%20u=92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;u%00extra=92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;+u=92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;u"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;u="><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=72&amp;%20u%5B%5D=92"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/memberlist.php?mode=viewprofile&amp;u=72&amp;%20u=92" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads every member route in a profile path against its query" do
+    [
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/member.php/92-wren?action=profile&amp;author=72ndStreet"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/user-92.html?action=profile&amp;author=72ndStreet"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://forum.example/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <!DOCTYPE html><html><head><meta name="generator" content="phpBB"></head><body><p><a href="/pressure.pdf">Pressure report</a> submitted by</p><div class="post" id="p3"><div class="inner"><dl class="postprofile" id="profile3"><dt><span class="username">Wren Baker</span><a rel="author" href="/board/wp-json/wp/v2/users/92?mode=viewprofile&amp;author=72"><img src="/media/wren-avatar.png">View profile photo</a></dt></dl><div class="col postbody"><b class="username" data-member-id="72">Wren Baker</b> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class="col revision"><time>Last edited May 6, 2024</time></div></div></div></body></html>
+        HTML
+        [Pressure report](https://forum.example/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        We checked the pressure at dawn and at noon.
+
+        Last edited May 6, 2024
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/user-92.html?action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/user-92.html?action=profile&amp;author=72ndStreet&amp;sid=734529#profile" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with a semantic aside" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <section class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</section>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <figure><figcaption>Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</figcaption></figure>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an archived permalink's post as its board routes it" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="https://retired.example/t/31/57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://retired.example/t/31/57) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/t/replacing-post-3/31/57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/t/replacing-post-3/31/57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/d/31-replacing-post-3/57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/d/31-replacing-post-3/57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/?p=3#comment-57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/?p=3#comment-57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/viewtopic.php?p=3&amp;%20p=57">Original report #57</a>
+        <a href="/current/viewtopic.php?p=3">Back to live post</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/viewtopic.php?p=3&%20p=57) [Back to live post](https://example.com/current/viewtopic.php?p=3) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=3#post3">Original report #3</a>
+        <a href="/current/viewtopic.php?p=3e1">Back to live post</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3#post3) [Back to live post](https://example.com/current/viewtopic.php?p=3e1) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a cite whose account, image label or alt names someone else" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img alt="Avatar for Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img alt="Avatar of Profile" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img alt="Original uploader’s profile" aria-label="Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username" data-username="Icon">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Profile picture of Icon" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72" data-username="PostingWren">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <img alt="Original uploader" aria-label="Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a comment fragment as a post only on the link that opens it" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/faq.php#comment-57">How the forum numbers comments</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/showthread.php?p=57) [Uploader profile](https://example.com/members/92) [How the forum numbers comments](https://example.com/current/faq.php#comment-57)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="#comment-57">About the batch labels</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time><small id="comment-57">The labels refer to the first taste test.</small>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/showthread.php?p=57) [Uploader profile](https://example.com/members/92) About the batch labels
+
+        Edited May 6The labels refer to the first taste test.
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=57#comment-58">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/showthread.php?p=57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=57#comment-58)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <form><label for="comment-57">Measurement note</label><textarea id="comment-57" name="measurement_note"></textarea></form>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/showthread.php?p=57#post57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="#comment-57">Add a note to measurement 57</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/showthread.php?p=57#post57) [Uploader profile](https://example.com/members/92) Add a note to measurement 57
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/t/reports/31/57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3#comment-57">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/t/reports/31/57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3#comment-57)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/t/reports/31/57?p=3">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3#comment-57">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/t/reports/31/57?p=3) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3#comment-57)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a dotted member route in a profile path as its route reader does" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/member/92-wren.72?action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/profile/92-wren.72/?action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside a posting date with an inline aside" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <menu class="timezone"><li>Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</li></menu>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        - Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/index.php", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <span>Signed in the north laboratory by <a href="/members/fern">Fern</a> alongside the second observer and laboratory supervisor.</span>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Signed in the north laboratory by [Fern](https://example.com/members/fern) alongside the second observer and laboratory supervisor.
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date">
+        <p>Posted <time datetime="2024-05-03">May 3, 2024</time>
+        </p>
+        <small class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</small>
+        </div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an archived permalink's format and text fragment" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="https://retired.example/t/report/31/57.md">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        </span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://retired.example/t/report/31/57.md) [Uploader profile](https://example.com/members/92)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/?p=3#comment-57:~:text=Pressure">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/?p=3#comment-57:~:text=Pressure) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a cite whose account or hidden image description names someone else" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <span id="second-credit" hidden>Original uploader</span><meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img alt="Avatar for Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="92" data-user-id="72">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <span id="second-credit" hidden>Original uploader</span><meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img aria-label="Wren Baker" aria-describedby="second-credit" alt="Wren Baker’s avatar" src="/uploader.svg" class="sr-only">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" >Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <span id="second-credit" hidden>Original uploader</span><meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img aria-label="Wren Baker" aria-description="Original uploader" alt="Wren Baker’s avatar" src="/uploader.svg" class="sr-only">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" >Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <span id="second-credit" hidden>Original uploader</span><meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" >
+        <img aria-label="Wren Baker" title="Original uploader" alt="Wren Baker’s avatar" src="/uploader.svg" class="sr-only">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" >Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username" data-username="Icon">Wren Baker</span>
+        <a rel="author" href="/people/icon">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite data-author-id="92">
+        <a rel="author" href="/people/icon" aria-labelledby="credit-name">
+        <img alt="Avatar of Wren Baker" src="/uploader.svg">
+        </a>
+        </cite>
+        <span class="username" itemprop="author" data-author-id="72" data-username="PostingWren">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <span id="credit-role" hidden>Original uploader</span><span id="credit-name" hidden>Wren Baker</span>
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div>
+        <div class="postprofile">
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92">Forum profile</a>
+        </div>
+        <div class="col postbody">
+        <span class="post-byline">
+        <cite >
+        <a rel="author" href="/archive/memberlist.php?mode=viewprofile&amp;u=92" aria-labelledby="credit-name">
+        <span class="sr-only"><img src="/uploader.svg" alt="Wren Baker" aria-describedby="credit-role"></span>
+        </a>
+        </cite>
+        <span class="username" itemprop="author">Wren Baker</span>
+        </span> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads an archived permalink's comment fragment, route and text directive" do
+    [
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span><a id="post3"></a>
+        <a rel="bookmark" href="/archive/showthread.php?p=3">Original report #3</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="#post3:~:text=The%20report">Return to the imported note</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #3](https://example.com/archive/showthread.php?p=3) [Uploader profile](https://example.com/members/92) Return to the imported note
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=9", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/topic?id=2#:~:text=post-57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">How the forum numbers comments</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/topic?id=2#:~:text=post-57) [Uploader profile](https://example.com/members/92) [How the forum numbers comments](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/2024/05/calibration-reply-3/#comment-57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/2024/05/calibration-reply-3/#comment-57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div id="p3" class="card">
+        <div class="card-body">
+        <div class="row">
+        <div class="postprofile" aria-label="Report uploader">
+        <b itemprop="name">Wren Baker</b>
+        </div>
+        <div class="col postbody">
+        <a class="username">Wren Baker</a> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        <span>
+        <a rel="bookmark" href="/archive/posts/by_number/31/57">Original report #57</a>
+        <a href="/members/92">Uploader profile</a>
+        <a href="/current/viewtopic.php?p=3">This local reply</a></span>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        [Original report #57](https://example.com/archive/posts/by_number/31/57) [Uploader profile](https://example.com/members/92) [This local reply](https://example.com/current/viewtopic.php?p=3)
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "reads a routed member as its route reader does, either number counted" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/index.php?route=/member/92-wren.72&amp;action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/index.php?route=/profile/92-wren.72/&amp;action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/member/72-wren.92?action=profile&amp;author=72ndStreet" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <a href="/pressure.pdf">Pressure report</a> submitted by<div class="post" id="p3">
+        <div class="inner">
+        <dl class="postprofile" id="profile3">
+        <dt>
+        <span class="username">Wren Baker</span>
+        <a rel="author" href="/board/index.php?routestring=member/92-wren" >Forum profile</a>
+        </dt>
+        </dl>
+        <div class="col postbody">
+        <b class="username" data-member-id="72" data-username="PostingWren">Wren Baker</b> <time>May 3, 2024</time>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        [Pressure report](https://example.com/pressure.pdf) submitted by
+
+        **Wren Baker**
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
+  end
+
+  it "keeps a signing date beside an inline posting date and its zone" do
+    [
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date"><span>Posted <time datetime="2024-05-03">May 3, 2024</time></span> <small class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</small></div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/board/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date"><p>Posted <time datetime="2024-05-03">May 3, 2024</time></p> Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date"><span class="posted-on">Posted <time datetime="2024-05-03">May 3, 2024</time></span><small class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</small></div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+      [<<~'HTML', "https://example.com/current/viewtopic.php?t=25", <<~'MARKDOWN'],
+        <meta name="generator" content="phpBB">
+        <div class="post" id="p87">
+        <div class="inner">
+        <dl class="postprofile" id="profile87">
+        <dt>
+        <a href="/members/72">Wren Baker</a>
+        </dt>
+        <dd class="profile-custom-field profile-date_signed">Signed April 27, 2024</dd>
+        </dl>
+        <div class="col postbody">
+        <h3>Graph availability</h3>
+        <p class="author">
+        <a class="username">Wren Baker</a> <small>Joined <time datetime="2019-04-04">April 4, 2019</time>
+        </small>
+        </p> <div class="post-date"><a rel="bookmark" href="#p87">Posted <time datetime="2024-05-03">May 3, 2024</time></a> <small class="timezone">Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina</small></div>
+        <p>The report was posted today.</p>
+        </div>
+        <div class="col revision">
+        <time>Edited May 6</time>
+        </div>
+        </div>
+        </div>
+        HTML
+        **Wren Baker** · Signed April 27, 2024
+
+        ### Graph availability
+
+        **Wren Baker** · May 3, 2024
+
+        Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina
+
+        The report was posted today.
+
+        Edited May 6
+        MARKDOWN
+    ].each do |html, url, markdown|
+      Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
+    end
   end
 end

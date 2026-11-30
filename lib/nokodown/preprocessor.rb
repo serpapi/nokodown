@@ -36,6 +36,13 @@ module Nokodown
     # document order are the same.
     HIDDEN_SELECTORS = (%w[[hidden] [aria-hidden=true] [style]] + HIDDEN_CLASSES.map { |name| ".#{name}" }).freeze
     HIDDEN_CANDIDATES = ":is(#{HIDDEN_SELECTORS.join(", ")})".freeze
+    CITE_LABELLED = "a[href], img, svg, [role=img], [aria-label], [aria-description], [aria-labelledby], [aria-describedby], " \
+                    "[aria-details], [title], #{HIDDEN_CLASSES.map { |name| ".#{name}" }.join(", ")}".freeze
+
+    AVATAR_WORDS = /(?:(?:user|member|profile|poster|author|forum|public)\s+)?(?:avatar|photo|picture|pic|image|icon|logo|profile|account)(?:\s+page)?/i.freeze
+    AVATAR_ALT = /\A(?:(?:view|visit|open|see|show)\s+)?#{AVATAR_WORDS}\z/i.freeze
+    OWNED_ALT = /\A(?:(?:view|visit|open|see|show)\s+)?(.{1,60}?)['’]s?\s+#{AVATAR_WORDS}\z|
+                 \A(?:(?:view|visit|open|see|show)\s+)?#{AVATAR_WORDS}\s+(?:of|for)\s+(.{1,60})\z/ix.freeze
 
     # Utility classes that make a "hidden" element visible again at some breakpoint.
     RESPONSIVE_SHOW = /\A(?:(?:sm|md|lg|xl|2xl):(?:block|flex|grid|inline|inline-block|inline-flex|table|contents)|d-(?:sm|md|lg|xl|xxl)-(?:block|flex|grid|inline|inline-block|inline-flex|table))\z/.freeze
@@ -125,6 +132,43 @@ module Nokodown
       restore_picture_sources
       @body.xpath(LINKS_XPATH).to_a.each { |link| restore_link_target(link) if UrlResolver.normalize(link["href"]).empty? }
       @body.css("video, audio").to_a.each { |media| keep_playable(media) }
+      mark_cite_labels(%w[aria-labelledby aria-details aria-describedby], svg: true)
+      ids = nil
+      icons = "svg, [role=img], [aria-label], [aria-labelledby], [aria-describedby], [aria-details], [aria-description], [title], #{HIDDEN_CLASSES.map { |name| ".#{name}" }.join(', ')}"
+      @body.css(":is(a[href]) :is(#{icons})").to_a.each do |svg|
+        link = svg.ancestors.find { |node| node.element? && node.name == "a" && node.key?("href") }
+        next if link.nil? || link.key?(MemberPanel::LABEL) || Dom.ancestors_named(link, "cite").any?
+
+        referenced = %w[aria-labelledby aria-details aria-describedby].map do |key|
+          refs = svg[key].to_s.split
+          next "" if refs.empty?
+
+          ids ||= @body.css("[id]").each_with_object({}) { |node, map| map[node["id"]] ||= node }
+          refs.filter_map { |id| ids[id] && accessible_text(ids[id]) }.join(" ")
+        end
+        shown = svg.name == "svg" ? [svg.at_css("title")&.content, svg.at_css("desc")&.content] : []
+        shown << Dom.text(svg) if hidden_by_class?(svg)
+        label = [svg["aria-label"], *referenced, *shown, svg["title"], svg["aria-description"]].map { |value| value.to_s.strip }.find { |value| !value.empty? }
+        link[MemberPanel::LABEL] = label if label
+      end
+      @body.css("a[href][aria-labelledby], a[href][aria-describedby], a[href][aria-details], a[href][aria-description]").to_a.each do |link|
+        next if link.key?(MemberPanel::LABEL) || Dom.ancestors_named(link, "cite").any?
+
+        referenced = %w[aria-labelledby aria-describedby aria-details].map do |key|
+          refs = link[key].to_s.split
+          next "" if refs.empty?
+
+          ids ||= @body.css("[id]").each_with_object({}) { |node, map| map[node["id"]] ||= node }
+          refs.filter_map { |id| ids[id] && accessible_text(ids[id]) }.join(" ")
+        end
+        label = [*referenced, link["aria-description"]].map { |value| value.to_s.strip }.find { |value| !value.empty? }
+        link[MemberPanel::LABEL] = label if label
+      end
+      vocab = !@body.xpath("ancestor-or-self::*[@vocab]").empty?
+      @body.css("meta[property][content], meta[property][resource], link[property][href], link[property][resource], " \
+                "link[rel*=':'][href], link[rel*=':'][resource], link[rev][href], link[rev][resource], " \
+                "link[vocab][rel], #{vocab ? 'link[rel][href], link[rel][resource]' : '[vocab] link[rel][href], [vocab] link[rel][resource]'}")
+           .to_a.each { |meta| meta.parent[MemberPanel::META] = "" if meta.parent&.element? }
       @body.css(JUNK_SELECTOR).to_a.each(&:remove)
       @body.css(@full ? FULL_CONTROLS : CONTROLS).to_a.each(&:remove)
       @body.css("iframe").to_a.each { |iframe| iframe.remove unless Preprocessor.video_embed?(iframe["src"]) }
@@ -138,6 +182,79 @@ module Nokodown
     end
 
     private
+
+    def mark_cite_labels(keys, svg: false)
+      cites = @body.css("cite")
+      return if cites.empty?
+
+      ids = nil
+      cites.each do |cite|
+        ([cite] + cite.css(svg ? CITE_LABELLED : "a[href], img").to_a.uniq).each do |item|
+          labels = []
+          keys.each do |key|
+            refs = item[key].to_s.split
+            next if refs.empty?
+
+            ids ||= @body.css("[id]").each_with_object({}) { |node, map| map[node["id"]] ||= node }
+            labels << refs.filter_map { |id| ids[id] && accessible_text(ids[id]) }.join(" ").strip
+          end
+          holder = item
+          if svg && item.name == "img" &&
+             ([item] + item.ancestors.take_while { |node| node.element? && node.name != "cite" && !(node.name == "a" && node.key?("href")) }).any? { |node| hidden_by_class?(node) }
+            said = [item["aria-description"], item["title"]].map { |value| value.to_s.strip }.reject(&:empty?).uniq
+            holder = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
+            holder[MemberPanel::ALT] = [holder[MemberPanel::ALT], *said].compact.join("\n") unless said.empty?
+          elsif item.name == "svg" || (svg && item["role"] == "img" && !%w[img a cite].include?(item.name))
+            titles = item.name == "svg" ? [item.at_css("title")&.content, item.at_css("desc")&.content] : []
+            labels.concat([item["aria-label"], item["aria-description"], *titles, item["title"]].map { |value| value.to_s.strip }.uniq)
+            holder = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
+          elsif !(item == cite || (item.name == "a" && item.key?("href")) || item.name == "img")
+            labels.concat([item["aria-label"], item["aria-description"], item["title"], (Dom.text(item) if hidden_by_class?(item))].map { |value| value.to_s.strip }.uniq) if svg
+            holder = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
+          end
+          labels.reject!(&:empty?)
+          holder[MemberPanel::LABEL] = [holder[MemberPanel::LABEL], *labels].compact.join("\n") unless labels.empty?
+          next unless svg && item.name == "img"
+
+          alts = [accessible_text(item), item["alt"].to_s.strip].uniq.filter_map do |alt|
+            owner = alt.match(OWNED_ALT)&.captures&.compact&.first&.strip
+            alt = owner unless owner.nil? || owner.empty? || owner.match?(AVATAR_ALT)
+            alt unless alt.empty? || alt.match?(AVATAR_ALT)
+          end
+          next if alts.empty?
+
+          target = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
+          target[MemberPanel::ALT] = [target[MemberPanel::ALT], *alts.uniq].compact.join("\n")
+        end
+      end
+    end
+
+    def accessible_text(node)
+      text = accessible_name(node)
+      text.empty? ? node["title"].to_s.strip : text
+    end
+
+    def accessible_name(node)
+      own = node["aria-label"].to_s.strip
+      return own unless own.empty?
+      return node["alt"].to_s.strip if node.name == "img"
+      return node["value"].to_s.strip if node.name == "input"
+      return node.at_css("> title")&.content.to_s.strip if node.name == "svg"
+
+      text = Dom.text(node)
+      return text if node.at_css("img, svg, input, [aria-label], [title]").nil?
+
+      node.children.map do |child|
+        if child.text?
+          child.content
+        elsif child.element?
+          inner = accessible_text(child)
+          %w[img svg input].include?(child.name) || child.key?("aria-label") || child.key?("title") ? " #{inner} " : inner
+        else
+          ""
+        end
+      end.join.gsub(/\s+/, " ").strip
+    end
 
     def mark_board_links
       @body.css("a.postlink[href]").each do |link|

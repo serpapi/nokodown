@@ -42,6 +42,7 @@ module Nokodown
     # Labels a header may hold besides the name and date: "Posted", "Members".
     MAX_LABELS = 40
     MAX_PANEL = 200
+    PROFILE_LABEL = /\A(?:(?:view|visit|open|see|show)\s+)?(?:(?:the|this|my|your|his|her|their|poster|author|member|user)(?:['’]s)?\s+)?(?:(?:member|user|poster|author|forum|public)\s+)?(?:profile|account)(?:\s+page)?\z/i.freeze
     MIN_BODY = 25
     BODY_TAGS = %w[p blockquote pre table].freeze
     BODY_PROPS = %w[text articleBody].freeze
@@ -53,10 +54,13 @@ module Nokodown
     REPLACED = "data-nokodown-replaced"
     SUBJECT = "data-nokodown-subject"
     QUOTED_SUBJECT = "quote"
-    ACCOUNT = "data-user-id"
+    ACCOUNTS = %w[data-user-id data-member-id data-author-id].freeze
+    ACCOUNT = ACCOUNTS.map { |attribute| "[#{attribute}]" }.join(", ")
     TITLE = "data-nokodown-title"
     HEADINGS = "h1, h2, h3, h4, h5, h6"
     POST = "data-nokodown-post"
+    DOUBT = "nokodown:doubt"
+    INLINE_MARKS = %w[span b strong em i small a abbr].freeze
     LINE = "data-nokodown-line"
     PANEL = "data-nokodown-panel"
     REPEAT = "data-nokodown-repeat"
@@ -75,6 +79,12 @@ module Nokodown
     QUOTE_TAGS = %w[blockquote q cite figure figcaption details].freeze
     QUOTE_PARTS = (QUOTE_TAGS + %w[[class] [id] [role]]).join(", ").freeze
     REPLY_PARTS = %w[p blockquote pre table ul ol].join(", ").freeze
+    NUMBERED_ROUTE = %r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i.freeze
+    MEMBER_ROUTE_NUMBER = %r{(?:\A|/)(?:members/(?:[^/]*\.(\d+)|(\d+))|(?:member|users?|profile|u)/(?:(\d+)|[^/]*\.(\d+)))(?=[-/.]|\z)}i.freeze
+    BOARD_SCRIPT = /\A(?:index|default|main|home|portal|app|forums?|board|community|memberlist|members?|users?|userinfo|profile|viewprofile|
+                      account|author|people|directory|viewtopic|viewforum|showthread|showpost|forumdisplay|topic|thread|ucp|usercp|private|pm|
+                      posting|search|misc)\.(?:php\d?|aspx?|cgi|pl|jsp)\z/ix.freeze
+    FILE_HREF = %r{(?:avatar\.php|/download/|\.(?:png|jpe?g|gif|webp|svg|bmp|avif|jxl|heic|heif|tiff?|ico)(?:[?#]|\z))}i.freeze
     CELLS = %w[td th dt dd].freeze
     RENDERED = {
       "table" => %w[tr thead tbody tfoot], "thead" => %w[tr], "tbody" => %w[tr], "tfoot" => %w[tr],
@@ -126,16 +136,41 @@ module Nokodown
       end
 
       def responsive_rule?(node)
-        return false unless node.name == "hr"
+        return false unless node.name == "hr" && !themed?(node)
 
         narrow = ->(element) { element["class"].to_s.split.any? { |name| name.match?(/\Ad-(?:sm|md|lg|xl|xxl)-none\z/) } }
         holder = node.parent
+        return true if header_rule?(holder)
+
         holder, node = node, holder if narrow.call(node) && holder&.element? && holder["class"].to_s.split.include?("postbody")
         body = holder&.parent
         panel = body&.element? ? body.previous_element : nil
-        holder&.element? && (holder.name == "hr" || holder.element_children.size == 1) && narrow.call(holder) &&
+        first = body&.element? ? body.element_children.first : nil
+        first = first.next_element while first && first.name == "div" && first.element_children.empty? &&
+                                          Dom.text(first).empty? && first["class"].to_s.split.include?("vr") &&
+                                          first["class"].to_s.split.include?("d-none")
+        holder&.element? && (holder.name == "hr" || holder.element_children.size == 1) && narrow.call(holder) && !themed?(holder) &&
           body&.element? && body.name == "div" && body["class"].to_s.split.include?("postbody") &&
-          Dom.key(body.element_children.first) == Dom.key(holder) && panel && panel.key?(MemberPanel::BOOTLIKE)
+          first && Dom.key(first) == Dom.key(holder) && panel && panel.key?(MemberPanel::BOOTLIKE)
+      end
+
+      def themed?(node)
+        MemberPanel::THEME.any? { |name| node.key?(name) } ||
+          node.attribute_nodes.any? { |attribute| attribute.name.start_with?("data-") && !attribute.name.start_with?("data-nokodown-") }
+      end
+
+      def header_rule?(holder)
+        content = holder&.element? ? holder.parent : nil
+        body = content&.element? ? content.parent : nil
+        panel = body&.element? ? body.previous_element : nil
+        rule = holder&.element? ? holder.first_element_child : nil
+        holder&.element? && holder.name == "div" && holder["class"].to_s.split.include?("opacity-50") &&
+          holder.element_children.size == 1 && Dom.text(holder).empty? && !themed?(holder) &&
+          rule.name == "hr" && rule["class"].to_s.split.include?("m-0") &&
+          content.name == "div" && content["id"].to_s.match?(/\Apost_content\d+\z/) &&
+          Dom.key(content.element_children.first) == Dom.key(holder) &&
+          body&.element? && body.name == "div" && body["class"].to_s.split.include?("postbody") &&
+          panel && panel.key?(MemberPanel::BOOTLIKE)
       end
 
       def cell?(repeat)
@@ -206,10 +241,27 @@ module Nokodown
       end
 
       def post_subject?(node, repeat)
-        return false unless node[SUBJECT] == "" || node[TITLE]
+        return false unless node[SUBJECT] == "" || node[TITLE] || bootlike_title?(node, repeat)
+        return false if other_post_link?(node, repeat)
 
         key = Dom.key(node.parent)
         repeat.ancestors.none? { |ancestor| ancestor.element? && Dom.key(ancestor) == key }
+      end
+
+      def other_post_link?(node, repeat)
+        links = node.name == "a" ? [node] : node.css("a[href^='#p']")
+        targets = links.map { |link| link["href"].to_s }.grep(/\A#p\d+\z/)
+        return false if targets.empty?
+
+        post = repeat.ancestors.find { |ancestor| ancestor.element? && ancestor["id"].to_s.match?(/\Ap\d+\z/) }
+        post.nil? || targets.any? { |target| target != "##{post['id']}" }
+      end
+
+      def bootlike_title?(node, repeat)
+        return false unless repeat.key?(MemberPanel::BOOTLIKE) && node.name == "a" && node["class"].to_s.split == ["post-title"] && !themed?(node)
+
+        post = repeat.ancestors.find { |ancestor| ancestor.element? && ancestor["id"].to_s.match?(/\Ap\d+\z/) }
+        !post.nil? && node["href"].to_s == "##{post["id"]}"
       end
 
       def same_line?(repeat, line, urls)
@@ -221,7 +273,9 @@ module Nokodown
         own_name, own_date = parts(line)
         return false if name.nil? || own_name.nil?
 
-        name.sub(BY, "").strip.casecmp?(own_name) && (date.empty? || repeat.key?(MemberPanel::LOOSE) || date.casecmp?(own_date))
+        name.sub(BY, "").strip.casecmp?(own_name) &&
+          (date.empty? || (repeat.key?(MemberPanel::LOOSE) && ["dl", MemberPanel::SOURCE].include?(repeat[MemberPanel::LOOSE])) ||
+           date.casecmp?(own_date))
       end
 
       def mark(line)
@@ -257,8 +311,9 @@ module Nokodown
       end
     end
 
-    def initialize(body)
+    def initialize(body, urls = nil)
       @body = body
+      @urls = urls
     end
 
     def call
@@ -492,15 +547,24 @@ module Nokodown
       panels = @body.css(PANEL_CANDIDATES).select { |node| MemberPanel.panel?(node) }
       return if panels.empty?
 
+      @other_post = {}
+      @post_marks = {}
+
       bodies = posts.group_by { |post| Dom.key(post.node) }.transform_values { |group| group.map { |post| post.placement.body } }
       panels.each { |panel| panel[OWN] = "" if own_panel?(panel, bodies) }
       panel_keys = panels.map { |panel| Dom.key(panel) }.to_set
       posts = posts.reject { |post| in_panel?(post, panel_keys) }
       numbers = {}
       accounts = {}
+      hrefs = {}
+      authors = {}
       names = {}
+      nodes = {}
       posts.each_with_index do |post, index|
-        post.placement.body[POST] = [index, href(post.author)].compact.join(" ")
+        hrefs[index.to_s] = href(post.author)
+        authors[index.to_s] = post.author
+        nodes[index.to_s] = post.node
+        post.placement.body[POST] = [index, hrefs[index.to_s]].compact.join(" ")
         post.node[OWNER] = ""
         numbers[Dom.key(post.node)] = index.to_s
         accounts[index.to_s] = account(post.author)
@@ -518,9 +582,264 @@ module Nokodown
         number = panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds)
         post = number&.chomp(MORE)
         named = number && MemberPanel.named(panel)
-        number = nil if number && (other_name?(named, names[post]) || other_account?(panel, named, accounts[post]) || described?(panel, described))
+        number = nil if number && (other_name?(named, names[post]) || other_account?(panel, named, accounts[post]) ||
+                                   other_kind?(panel, named, accounts[post], hrefs[post], authors[post]) || described?(panel, described) ||
+                                   other_post_inside?(panel, nodes[post]))
         panel[PANEL] = number || ""
       end
+    end
+
+    def other_post_inside?(panel, node = nil)
+      post = panel.ancestors.find { |ancestor| ancestor.element? && ancestor["id"].to_s.match?(/\Ap\d+\z/) }
+      post ||= node
+      return false unless post
+
+      key = Dom.key(post)
+      memo = (@other_post ||= {})
+      linked = memo.key?(key) ? memo[key] : (memo[key] = other_post_linked?(post))
+      return true if linked
+
+      marks = @post_marks[key] ||= post.css("[id^='p']").select { |inner| bookmark?(inner, post) }
+      marks.any? { |inner| !Dom.ancestors_named(panel, inner.name).include?(inner) && !Dom.ancestors_named(inner, panel.name).include?(panel) }
+    end
+
+    def other_post_linked?(post)
+      linked = post.css("a[href*='#']").any? do |link|
+        target = unreserved(link["href"])[/#(p\d+)\z/, 1]
+        !target.nil? && target != post["id"] &&
+          (link["id"] == target || link.ancestors.any? { |ancestor| ancestor.element? && ancestor["id"] == target })
+      end
+      number = post["id"].to_s[/\d+/].to_s
+      fragments = nil
+      by_post = nil
+      strict = nil
+      bookmarked = nil
+      linked ||= post.css("[id^='p'], [id^='P'], a[name^='p'], a[name^='P']").any? do |mark|
+        owns = [mark["id"], mark["name"]].map { |value| value.to_s[/\Ap(?:ost|id)?[-_]?(\d+)\z/i, 1] }.compact.uniq
+        next false if owns.empty?
+
+        backlinks = []
+        links = if mark.name == "a" && mark.key?("href")
+                  [mark]
+                elsif mark.name == "a" && mark.element_children.empty? && Dom.text(mark).empty?
+                  fragments ||= post.css("a[href*='#']").group_by { |link| unreserved(link["href"])[/#([^#]*)\z/, 1].to_s.sub(TEXT_DIRECTIVE, "") }
+                  found = [mark["id"], mark["name"]].compact.uniq.flat_map { |name| fragments.fetch(name, []) }
+                  bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
+                    next unless link["rel"].to_s.downcase.split.include?("bookmark")
+
+                    carried_numbers(link).each { |found| (map[found] ||= []) << link }
+                  end
+                  if found.empty?
+                    by_post ||= post.css("a[href]").each_with_object({}) do |link, map|
+                      post_numbers(link).each { |found| (map[found] ||= []) << link }
+                    end
+                    owns.flat_map { |own| by_post.fetch(own.to_i, []) + bookmarked.fetch(own.to_i, []) }.uniq
+                  else
+                    backlinks = found
+                    by_post ||= post.css("a[href]").each_with_object({}) do |link, map|
+                      post_numbers(link).each { |found| (map[found] ||= []) << link }
+                    end
+                    away = owns.flat_map { |own| by_post.fetch(own.to_i, []) }.select do |link|
+                      href = link["href"].to_s
+                      other_host?(href) || foreign_board?(href) || parent_script?(href)
+                    end
+                    (found + owns.flat_map { |own| bookmarked.fetch(own.to_i, []) } + away).uniq
+                  end
+                else
+                  found = mark.css("a[href]")
+                  shown = found.reject do |candidate|
+                    Dom.text(candidate).empty? && candidate.at_css("img, svg").nil? && candidate["aria-label"].to_s.strip.empty? && candidate["title"].to_s.strip.empty? &&
+                      !candidate.key?(MemberPanel::LABEL) && !candidate["rel"].to_s.downcase.split.include?("bookmark")
+                  end
+                  shown.empty? ? found : shown
+                end
+        bookmarks = links.select { |link| link["rel"].to_s.downcase.split.include?("bookmark") }
+        next false unless !links.empty? &&
+                          (links.first == mark || Dom.text(mark).length <= links.sum { |link| Dom.text(link).length } + 40 ||
+                           mark.at_css("p, div, blockquote, ul, ol, dl, table, pre, section, article, h1, h2, h3, h4, h5, h6").nil? ||
+                           (!bookmarks.empty? && owns.any? { |own| bookmarks.any? { |link| carries?(link, [own]) } }))
+
+        owns.any? do |own|
+          if own == number
+            carrying = links.select { |link| carries?(link, [own]) }
+            away = carrying.select { |link| foreign_board?(link["href"].to_s) || parent_script?(link["href"].to_s) }
+            !away.empty? && (away.any? { |link| other_host?(link["href"].to_s) } ||
+                             (carrying - away - backlinks).none? { |link| post_numbers(link, true).include?(own.to_i) })
+          else
+            (links.first == mark && unreserved(mark["href"]).match?(/#p(?:ost|id)?[-_]?\d+\z/i)) || links.any? { |link| carries?(link, [own]) }
+          end
+        end
+      end
+      unless linked || number.empty?
+        bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
+          next unless link["rel"].to_s.downcase.split.include?("bookmark")
+
+          carried_numbers(link).each { |found| (map[found] ||= []) << link }
+        end
+        away = bookmarked.fetch(number.to_i, []).select { |link| foreign_board?(link["href"].to_s) || parent_script?(link["href"].to_s) }
+        unless away.empty?
+          strict ||= post.css("a[href]").each_with_object({}) do |link, map|
+            post_numbers(link, true).each { |found| (map[found] ||= []) << link }
+          end
+          linked = away.any? { |link| other_host?(link["href"].to_s) } ||
+                   strict.fetch(number.to_i, []).none? { |link| !foreign_board?(link["href"].to_s) && !parent_script?(link["href"].to_s) }
+        end
+      end
+      unless linked
+        bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
+          next unless link["rel"].to_s.downcase.split.include?("bookmark")
+
+          carried_numbers(link).each { |found| (map[found] ||= []) << link }
+        end
+        elsewhere = Hash.new { |memo, href| memo[href] = foreign_board?(href) || parent_script?(href) }
+        local = {}
+        linked = bookmarked.values.flatten.uniq.any? do |link|
+          href = link["href"].to_s
+          numbers = post_numbers(link, :php)
+          numbers = post_numbers(link) if numbers.empty?
+          numbers = unreserved(href)[/:~:.*\z/m].to_s.scan(LOOSE_POST).flatten.map(&:to_i).uniq if numbers.empty?
+          next false if numbers.empty? || numbers.include?(number.to_i) || !elsewhere[href]
+
+          strict ||= post.css("a[href]").each_with_object({}) do |each, map|
+            post_numbers(each, true).each { |found| (map[found] ||= []) << each }
+          end
+          other_host?(href) ||
+            numbers.all? do |found|
+              next !local[found] if local.key?(found)
+
+              local[found] = strict.fetch(found, []).any? { |each| !elsewhere[each["href"].to_s] }
+              !local[found]
+            end
+        end
+      end
+      linked
+    end
+
+    def parent_script?(href)
+      target = @urls&.target(href).to_s
+      page = @urls&.target("?").to_s
+      site = page[%r{\A[a-z][a-z0-9+.-]*://[^/?#]*}i]
+      return false unless site && target.downcase.start_with?(site.downcase)
+
+      path = target[site.length..][/\A[^?#]*/].to_s
+      here = page[site.length..][/\A[^?#]*/].to_s
+      file = path[%r{[^/]*\z}]
+      own = here[%r{[^/]*\z}]
+      folder = path[0, path.length - file.length]
+      file.match?(/\.[a-z][a-z0-9]*\z/i) && own.match?(/\.[a-z][a-z0-9]*\z/i) &&
+        folder.length < here.length - own.length && here.start_with?(folder)
+    end
+
+    def carries?(link, owns)
+      numbers = carried_numbers(link)
+      owns.any? { |own| numbers.include?(own.to_i) }
+    end
+
+    STRICT_POST = %r{(?:(?:\A|[^a-z])(?:p|pid|posts?)|post_?id)[=/_-]?(\d+)(?!\d)}i.freeze
+    LOOSE_POST = %r{(?:(?:\A|[^a-z])(?:p|pid|posts?|msg|comment|reply)|post_?id)[=/_-]?(\d+)(?!\d)}i.freeze
+    TOPIC_ROUTE = %r{(?:\A|/)(?:t/(?:[^/]+/)?\d+|d/\d+(?:-[^/]*)?|n/[^/]+/\d+(?:/context)?|raw/\d+|posts/by_number/\d+)/(\d+)(?:\.(?:md|json|rss|html))?/?\z}i.freeze
+    TEXT_DIRECTIVE = /:~:.*\z/m.freeze
+    def post_numbers(link, strict = false)
+      pattern = strict ? STRICT_POST : LOOSE_POST
+      base, _, fragment = unreserved(link["href"]).partition("#")
+      fragment = fragment.sub(TEXT_DIRECTIVE, "")
+      path, _, query = base.partition("?")
+      route = path.match(TOPIC_ROUTE)
+      found = (route ? path[0, route.begin(0)] : path).scan(pattern).flatten + fragment.scan(pattern).flatten
+      found << route[1] if route && !strict
+      last = {}
+      if strict
+        query.split(/[&;]/).zip(php_params(query)).each do |param, (name, array, value)|
+          next unless name&.match?(/\A(?:p|pid|posts?|post_?id)\z/)
+
+          written, equals, raw = param.partition("=")
+          cast = php_int(raw) unless array || equals.empty?
+          last[name] = if strict == :php
+                         (cast.to_s if cast.is_a?(Integer) && cast.positive?)
+                       elsif written == name && (digits = raw[/\A\d+/]) && cast == digits.to_i
+                         digits
+                       end
+        end
+      end
+      query.split(/[&;]/).each do |param|
+        name, equals, value = param.partition("=")
+        if strict
+          found.concat(name.scan(pattern).flatten) if equals.empty?
+        else
+          found.concat((name + equals + value[/\A\d*/].to_s).scan(pattern).flatten)
+          found << value[/\A\d+\.msg(\d+)/i, 1] if name.casecmp?("topic")
+        end
+      end
+      found.concat(last.values)
+      found = found.compact.map(&:to_i).uniq
+      comment = fragment[/\Acomment[-_]?(\d+)\z/i, 1]&.to_i if strict
+      return [comment] if comment && strict == :php
+      return found if comment.nil? || found.empty?
+
+      found == [comment] ? found : []
+    end
+
+    def carried_numbers(link)
+      base, mark, fragment = unreserved(link["href"]).partition("#")
+      fragment = fragment.sub(TEXT_DIRECTIVE, "")
+      (base.gsub(%r{(?:\A|[^a-z])page[=/-]?\d+}i, "") + mark + fragment).scan(/(?<!\d)\d+(?!\d)/).map(&:to_i).uniq
+    end
+
+    def foreign_board?(href)
+      target = @urls&.target(href).to_s
+      site = target[%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i]
+      return false unless site
+
+      page = @urls.target("./").to_s
+      page_site = page[%r{\A[a-z][a-z0-9+.-]*://[^/?#]*}i]
+      return true unless page_site && page_site.downcase == site.downcase
+
+      path = target[site.length..][/\A[^?#]*/].to_s
+      folder = path[%r{\A.*/}].to_s
+      here = page[page_site.length..].to_s
+      return false if here.start_with?(folder)
+
+      script = @urls.target("?").to_s[page_site.length..].to_s[/\A[^?#]*/].to_s[%r{[^/]*\z}].match?(/\.[a-z][a-z0-9]*\z/i)
+      !folder.start_with?(here) || script || path[folder.length..].to_s.match?(/\.[a-z][a-z0-9]*\z/i)
+    end
+
+    def other_host?(href)
+      return false unless @urls
+
+      site = @urls.target(href).to_s[%r{\A[a-z][a-z0-9+.-]*://[^/?#]*}i]
+      page = @urls.target("?").to_s[%r{\A[a-z][a-z0-9+.-]*://[^/?#]*}i]
+      !site.nil? && !page.nil? && !site.casecmp?(page)
+    end
+
+    def host(url)
+      url.to_s[%r{\A[a-z][a-z0-9+.-]*://([^/?#]*)}i, 1]&.downcase
+    end
+
+    def installation_folder(href)
+      target = @urls&.target(href) || href
+      installation(target.to_s.sub(%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i, "")).to_s[/\A[^?#]*/].downcase
+    end
+
+    def installation_key(href)
+      target = @urls&.target(href) || href
+      installation(target.to_s.sub(%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i, "")).to_s
+    end
+
+    def outside_installation?(href)
+      page = @urls&.target("?").to_s
+      site = page[%r{\A[a-z][a-z0-9+.-]*://[^/?#]*}i]
+      target = @urls&.target(href).to_s
+      return false unless site && target.downcase.start_with?(site.downcase) && ["", "/", "?", "#"].include?(target[site.length].to_s)
+
+      folder = installation_folder(href)
+      return false if folder.empty?
+
+      !"#{page[site.length..][/\A[^?#]*/]}/".downcase.start_with?("/#{folder}/")
+    end
+
+    def bookmark?(inner, post)
+      inner["id"].match?(/\Ap\d+\z/) && inner["id"] != post["id"] && !inner.at_css("time") &&
+        ((inner.name == "a" && inner.key?("href")) || !inner.at_css("a[href]").nil?)
     end
 
     def own_panel?(panel, bodies)
@@ -557,8 +876,29 @@ module Nokodown
     end
 
     def account(author)
-      holder = author.key?(ACCOUNT) ? author : author.at_css("[#{ACCOUNT}]")
-      holder && holder[ACCOUNT]
+      holder = account_of(author) ? author : author.at_css(ACCOUNT)
+      holder ||= account_around(author)
+      holder && accounts_of(holder).join(" ")
+    end
+
+    def account_around(author)
+      text = Dom.text(author)
+      node = author.parent
+      while node&.element? && Dom.text(node) == text
+        return node if account_of(node)
+
+        node = node.parent
+      end
+      nil
+    end
+
+    def account_of(node)
+      ACCOUNTS.each { |attribute| return node[attribute] if node.key?(attribute) }
+      nil
+    end
+
+    def accounts_of(node)
+      ACCOUNTS.filter_map { |attribute| node[attribute] if node.key?(attribute) }.uniq
     end
 
     def other_account?(panel, named, account)
@@ -566,39 +906,312 @@ module Nokodown
 
       _, source = named
       named = source && name_account(source, panel)
-      return named[ACCOUNT] != account if named
+      return accounts_of(named) != [account] if named
 
-      ids = panel.css("[#{ACCOUNT}]").map { |node| node[ACCOUNT] }
-      ids << panel[ACCOUNT] if panel.key?(ACCOUNT)
+      ids = panel.css(ACCOUNT).map { |node| account_of(node) }
+      ids << account_of(panel) if account_of(panel)
       !ids.empty? && !ids.include?(account)
     end
 
-    def name_account(source, panel)
-      return source if source.key?(ACCOUNT)
+    def other_kind?(panel, named, account, href, author)
+      _, source = named
+      return false if source.nil? || author.nil?
+      return true if href == DOUBT
+      return true if account && href && (number = member_number(href, true, true)) && account.split != [number]
+      return true if account && href && href != DOUBT && !member_number(href, true) && other_number?(panel, account, named)
+      return other_number?(panel, account, named) if account && href
 
-      inner = source.at_css("[#{ACCOUNT}]")
+      panel_account = name_account(source, panel)
+      return !panel_account.nil? && MemberPanel.link_around(source, panel).nil? if href
+      return false if account && panel_account
+      return true if panel_account || MemberPanel.person_id(panel, source).is_a?(String)
+      return true if (account || marked?(author)) && MemberPanel.link_around(source, panel)
+      return true if (account || marked?(author)) && !MemberPanel.identity(panel.css("a[href]")).nil?
+      return true if account && other_number?(panel, account, named)
+
+      (account || marked?(author)) && !MemberPanel.prosilver_panel?(panel) && !MemberPanel.bootlike_panel?(panel)
+    end
+
+    def other_number?(panel, account, named)
+      text, source = named
+      profile = MemberPanel.profile_href(panel, text, source)
+      own = profile.is_a?(String) ? member_number(profile, true) : nil
+      numbers = []
+      board = []
+      panel.css("a[href]").each do |link|
+        numbers << "#" if unreserved(link["href"]).partition("#")[2].match?(/(?:\A|[?&;])(?:u|user|member|author)(?:_?(?:id|number|no))?=\d/i)
+        number = member_number(link["href"], MemberPanel.author_rel?(link), true)
+        next unless number
+
+        numbers << number
+        board << number unless MemberPanel.shows_address?(link)
+      end
+      if own
+        avatar = panel.css("a[href]").find { |link| link["href"] == profile }
+        file = avatar && (MemberPanel.avatar_link?(avatar) || member_number(profile, false).nil? || profile.match?(FILE_HREF))
+        return true if avatar && !MemberPanel.author_rel?(avatar) && !(board - account.split - [own]).empty?
+        return true if file && !MemberPanel.author_rel?(avatar) && !(board - account.split).empty?
+        return true if routed?(profile) && !(board - account.split - [own]).empty?
+        return true if activity?(profile) && !(board - account.split - [own]).empty?
+        return true if profile.strip.start_with?("#")
+        profile_host = host(@urls&.target(profile))
+        profile_folder = installation_key(profile)
+        beside = lambda do
+          panel.css("a[href]").any? do |link|
+            href = link["href"].to_s
+            host(@urls&.target(href)) == profile_host && installation_key(href) != profile_folder &&
+              ![nil, own].include?(member_number(href, MemberPanel.author_rel?(link), true))
+          end
+        end
+        if foreign_board?(profile) || parent_script?(profile) || outside_installation?(profile) || beside.call
+          known = host(@urls&.target("/"))
+          local = panel.css("a[href]").select do |link|
+            href = link["href"].to_s
+            host(@urls&.target(href)) != profile_host || (known && !foreign_board?(href)) || installation_key(href) != profile_folder
+          end
+          return true unless (local.filter_map { |link| member_number(link["href"], MemberPanel.author_rel?(link), true) } - [own]).empty?
+        end
+
+        return !account.split.include?(own)
+      end
+      !numbers.empty? && (board.empty? || !(board - account.split).empty?)
+    end
+
+    def member_number(href, own, loose = false)
+      query_only = href.to_s.strip.start_with?("?")
+      href = @urls.target(href) if @urls && query_only
+      value = unreserved(href)
+      base, _, fragment = value.partition("#")
+      path, mark, rest = base.partition("?")
+      query = mark + rest
+      route = rest[/\A[^&;=]*/] if rest.match?(%r{\A/?(?:members?|users?|profile|u)/}i)
+      path += "/#{route}" if route
+      pairs = query.scan(/(?:\A\?|[&;])((?:u|user|member|author)(?:_?(?:id|number|no))?)=(\d+)(?=[&;]|\z)/i)
+      return loose ? "#" : nil if pairs.map(&:last).uniq.size > 1
+
+      generic = pairs.find { |name, _| !name.match?(/[A-Z]/) }&.last
+      shouted = pairs.first&.last unless generic
+      number = member_route_number(href, own, loose, path, query, route, fragment, generic, query_only)
+      if number.nil? && path.match?(%r{(?:\A|/)(?:memberlist|member|profile)\.php\z}i) &&
+         (shouted || (path.match?(%r{(?:\A|/)memberlist\.php\z}i) && query.match?(/(?:\A\?|[&;])id=\d+(?:[&;]|\z)/i)))
+        return loose ? "#" : nil
+      end
+      return number unless shouted
+      return shouted if number.nil? || number == shouted
+
+      loose ? "#" : nil
+    end
+
+    def member_route_number(href, own, loose, path, query, route, fragment, generic, query_only)
+      profile_script = path.match?(%r{(?:\A|/)(?:memberlist|member|profile)\.php\z}i) ||
+                       query.match?(/(?:\A\?|[&;])(?:action=profile|mode=viewprofile)(?:[&;]|\z)/i)
+      if profile_script && !route
+        casts = php_casts(query)
+        doubt = casts.include?(:doubt) || casts.size > 1 || query.match?(/(?:\A\?|[&;])(?:u|user|member|author)(?:_?(?:id|number|no))?(?:\[|%5[bB])/) ||
+                username_lookup?(query)
+        return loose ? "#" : nil if doubt
+
+        unless casts.empty? || path.match?(%r{(?:\A|/)memberlist\.php\z}i)
+          tail = path.sub(%r{\A.*\.php(?=/|\z)}i, "")
+          routes = tail.scan(MEMBER_ROUTE_NUMBER).flatten.compact |
+                   tail.scan(%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?(\d+)(?=[-/.]|\z)}i).flatten
+          routes << path[%r{(?:\A|/)member\.php/(\d+)(?:[-/]|\z)}i, 1] << path[%r{(?:\A|/)user-(\d+)\.html?\z}i, 1]
+          routes << query[/\A\?(\d+)(?:[-&;]|\z)/, 1] if path.match?(%r{(?:\A|/)member\.php\z}i)
+          return loose ? "#" : nil if routes.compact.any? { |number| number.to_i != casts.first }
+        end
+        generic ||= casts.first&.to_s
+        unless path.match?(%r{(?:\A|/)(?:memberlist|member|profile)\.php\z}i)
+          routed = router_route(path, query, true)
+          routed &&= routed == "#" ? [routed] : routed.scan(MEMBER_ROUTE_NUMBER).flatten.compact |
+                                               routed.scan(%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?(\d+)(?=[-/.]|\z)}i).flatten
+          return loose ? "#" : nil if routed && generic && routed.any? { |number| number != generic }
+        end
+      end
+      return generic if generic && profile_script && !route
+      router = router_route(path, query, loose)
+      return "#" if router == "#"
+
+      path = "/#{router[router.rindex(%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i)..]}" if router
+      path = "" if !router && router_route(path, query, true)
+      unless router || path.empty?
+        numbered = query_only && (generic || (own && query.match?(/(?:\A\?|[&;])id=\d+(?:[&;]|\z)/i))) &&
+                   !path.match?(%r{(?:\A|/)(?:members?|users?|profile|u)/[^/]+/?\z}i)
+        path = route ? "/#{route.sub(%r{\A/}, "")}" : (numbered ? "/#{path[%r{[^/]*\z}]}" : path)
+      end
+      (generic unless router || route) ||
+        path.match(%r{(?:\A|/)(?:members/(?:[^/]*\.(\d+)|(\d+))|(?:member|users?|profile|u)/(?:(\d+)|[^/]*\.(\d+)))(?:[-/.]|\z)}i)&.captures&.compact&.first ||
+        generic ||
+        (path.match?(%r{(?:\A|/)member\.php\z}i) && query[/\A\?(\d+)(?:[-&;]|\z)/, 1]) ||
+        path[%r{(?:\A|/)member\.php/(\d+)(?:[-/]|\z)}i, 1] ||
+        path[%r{(?:\A|/)user-(\d+)\.html?\z}i, 1] ||
+        (own && !path.match?(%r{(?:\A|/)memberlist\.php\z}i) && query[/(?:\A\?|[&;])id=(\d+)(?:[&;]|\z)/i, 1]) ||
+        fragment[/\A(?:members?|users?)-?(\d+)\z/i, 1] ||
+        fragment.match(%r{\A!?/(?:[^?]*/)?(?:members/(?:[^/?]*\.(\d+)|(\d+))|(?:member|users?|profile|u)/(?:(\d+)|[^/?]*\.(\d+)))(?:[-/?.]|\z)}i)&.captures&.compact&.first ||
+        (member_number(@urls.target(href).partition("#").first, own, loose) if own && @urls && href.to_s.strip.start_with?("#"))
+    end
+
+    def php_params(query)
+      decode = ->(text) { text.b.tr("+", " ").gsub(/%([0-9a-f]{2})/i) { Regexp.last_match(1).hex.chr } }
+      query.sub(/\A\?/, "").split(/[&;]/).map do |param|
+        name, equals, value = param.partition("=")
+        name = decode.call(name).sub(/\A +/, "").sub(/\0.*/m, "")
+        array = name.include?("[")
+        name = name[/\A[^\[]*/].tr(" .", "__")
+        [name, array, equals.empty? ? "" : decode.call(value)] unless name.empty?
+      end
+    end
+
+    def username_lookup?(query)
+      _, array, value = php_params(query).reverse.find { |name, _, _| name == "un" }
+      !value.nil? && !array && !value.delete("\0").gsub(/\A[ \t\n\r\v]+|[ \t\n\r\v]+\z/, "").empty?
+    end
+
+    def php_casts(query)
+      found = query.sub(/\A\?/, "").split(/[&;]/).zip(php_params(query)).filter_map do |param, (name, array, _)|
+        next unless name&.match?(/\A(?:u|user|member|author)(?:_?(?:id|number|no))?\z/)
+        next :doubt if array
+
+        php_int(param.partition("=").last)
+      end.uniq
+      found.size > 1 && found.include?(:none) ? (found - [:none]) | [:doubt] : found - [:none]
+    end
+
+    def php_int(value)
+      text = value.tr("+", " ").gsub(/%(2[0bB]|09|0[a-dA-D])/) { Regexp.last_match(1).hex.chr }
+      cast = text.match(/\A[ \t\n\r\v\f]*([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?/)
+      return value[/\A(?:\+|%2[bB]|%20|%09|%0[a-dA-D])*(\d+)/, 1]&.to_i || :none unless cast
+
+      sign, whole, fraction, decimals, exponent = cast.captures
+      whole = whole.to_s
+      digits = whole + (fraction || decimals).to_s
+      lead = digits.index(/[1-9]/)
+      return 0 if lead.nil?
+      return :doubt if sign == "-"
+
+      if fraction.nil? && decimals.nil? && exponent.nil?
+        number = whole.to_i
+      else
+        power = whole.length - lead - 1 + exponent.to_i
+        return :doubt if power > 18
+        return 0 if power.negative?
+
+        number = Float("0.#{digits[lead..]}e#{power + 1}").truncate
+      end
+      number < 2**63 ? number : :doubt
+    end
+
+    def router_route(path, query, loose = false)
+      path = path.sub(%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i, "")
+      segments = path.split("/").reject(&:empty?)
+      search = segments.any? { |segment| segment.match?(/\A(?:search|find|results?|lookup|query)(?:\.|\z)/i) }
+      front = segments.empty? || segments.last.casecmp?("index.php") || (path.end_with?("/") && !segments.last.include?("."))
+
+      params = Hash.new { |hash, key| hash[key] = [] }
+      query = query.gsub(/%5b/i, "[").gsub(/%5d/i, "]")
+      query.scan(/(?:\A\?|[&;])(rest(?:[_. +]|%20)route|routestring|route|q)((?:\[[^\]=&;]*\])*)(?:=([^&;]*))?(?=[&;]|\z)/) do |name, array, value|
+        params[name.start_with?("rest") ? "rest_route" : name] << array + value.to_s.sub(/(?:\?|%3f).*/im, "")
+      end
+      member_route = %r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i
+      routed = ->(value) { value.gsub(/%2f/i, "/").sub(/\A(?:\[[^\]]*\])+/, "").match?(member_route) }
+      if params["rest_route"].any?(&routed)
+        params = params.slice("rest_route")
+      else
+        params.delete("rest_route")
+      end
+      if params.values.flatten.any? { |value| value.start_with?("[") } && params.values.flatten.any?(&routed)
+        return loose ? "#" : nil
+      end
+      found = params.filter_map do |name, values|
+        next if values.none?(&routed)
+        return loose ? "#" : nil if values.uniq.size > 1 || values.any? { |value| value.start_with?("[") }
+
+        routes = values.filter_map do |value|
+          next if name == "q" && value.match?(%r{\A/?search(?:/|%2f|\z)}i)
+          next if !loose && (search || (name == "q" && (!front || value.match?(/%2f/i))))
+
+          value = value.gsub(/%2f/i, "/")
+          value if value.match?(%r{\A/?(?:[^/]+/)*(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i)
+        end
+        next if routes.empty?
+        return loose ? "#" : nil unless routes.uniq.size == 1
+
+        routes.first
+      end
+      return found.first if found.uniq.size <= 1
+
+      loose ? "#" : nil
+    end
+
+    def routed?(href)
+      path, mark, rest = unreserved(href).partition("#").first.partition("?")
+      !router_route(path, mark + rest, true).nil?
+    end
+
+    def activity?(href)
+      href = @urls.target(href) if @urls && href.to_s.strip.start_with?("?")
+      path, _, query = unreserved(href).partition("#").first.partition("?")
+      path = path.sub(%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i, "")
+      rest = path[%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-.][^/]*)?(/.*)?\z}i, 1]
+      return false unless rest || path.match?(%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-.][^/]*)?/?\z}i)
+
+      !rest.to_s.delete("/").empty? || !query.empty?
+    end
+
+    def unreserved(href)
+      href.to_s.strip.gsub(/%([2-7][0-9a-f])/i) do
+        escape = Regexp.last_match(0)
+        char = Regexp.last_match(1).hex.chr
+        char.match?(/[A-Za-z0-9\-._~]/) ? char : escape
+      end
+    end
+
+    def marked?(author)
+      text = Dom.text(author)
+      node = author
+      while node&.element? && (Dom.text(node).length <= text.length + 40 || (INLINE_MARKS.include?(node.name) && node.css("p, time").empty?))
+        props = "#{node['itemprop']} #{node['property']} #{node['rel']}".split.map { |prop| prop.sub(%r{\A.*[:/#]}, "").downcase }
+        return true if props.any? { |prop| %w[author creator].include?(prop) }
+
+        node = node.parent
+      end
+      false
+    end
+
+    def name_account(source, panel)
+      return source if account_of(source)
+
+      inner = source.at_css(ACCOUNT)
       return inner if inner
 
       key = Dom.key(panel)
       node = source.parent
       while node&.element? && Dom.key(node) != key
-        return node if node.key?(ACCOUNT)
+        return node if account_of(node)
 
         node = node.parent
       end
-      panel if panel.key?(ACCOUNT)
+      panel if account_of(panel)
     end
 
     def described_ids
-      @body.css("[aria-describedby], [aria-labelledby]").each_with_object(Set.new) do |node, ids|
-        "#{node['aria-describedby']} #{node['aria-labelledby']}".split.each { |id| ids << id }
+      @body.css("[aria-describedby], [aria-labelledby], [aria-details]").each_with_object(Set.new) do |node, ids|
+        "#{node['aria-describedby']} #{node['aria-labelledby']} #{node['aria-details']}".split.each { |id| ids << id }
       end
     end
 
     def described?(panel, described)
       return false if described.empty?
 
-      described.include?(panel["id"]) || panel.css("[id]").any? { |node| described.include?(node["id"]) }
+      return true if described.include?(panel["id"]) || panel.css("[id]").any? { |node| described.include?(node["id"]) }
+
+      text = Dom.text(panel)
+      node = panel.parent
+      while node&.element? && Dom.text(node) == text
+        return true if described.include?(node["id"])
+
+        node = node.parent
+      end
+      false
     end
 
     def panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds)
@@ -739,7 +1352,103 @@ module Nokodown
       link = source if source.name == "a" && source.key?("href")
       link ||= Dom.ancestors_named(source, "a").find { |node| node.key?("href") }
       link ||= source.css("a[href]").find { |candidate| !Dom.text(candidate).empty? }
-      link && link["href"]
+      unless link
+        own = Dom.text(source)
+        cites = ([source] + Dom.ancestors_named(source, "cite")).select { |node| node.name == "cite" }
+        around = cites.select { |node| Dom.text(node) == own }.map { |node| Dom.key(node) }
+        wide = cites.map { |node| Dom.key(node) } - around
+        authors = name_region(source).css("a[href][rel]").select { |candidate| MemberPanel.author_rel?(candidate) }
+        return DOUBT if authors.any? { |candidate| Dom.ancestors_named(candidate, "cite").any? { |node| wide.include?(Dom.key(node)) } }
+        if (mine = account(author))
+          mine = mine.split
+          region = Dom.key(name_region(source))
+          return DOUBT if authors.any? do |candidate|
+            ids = ([candidate] + candidate.css(ACCOUNT)).flat_map { |node| accounts_of(node) }
+            node = candidate.parent
+            while node&.element? && Dom.key(node) != region
+              ids.concat(accounts_of(node))
+              node = node.parent
+            end
+            !(ids - mine).empty?
+          end
+        end
+
+        labelled = lambda do |node|
+          Dom.text(node).empty? && ([node] + node.css("a[href], img, svg")).any? do |item|
+            next true if item[MemberPanel::ALT].to_s.split("\n").any? { |alt| alt != own }
+
+            marks = item[MemberPanel::LABEL].to_s.split("\n")
+            others = (marks + %w[aria-label aria-description title].map { |key| item[key].to_s.strip }).reject { |label| label.empty? || label == own }
+            next false if marks.include?(own) && others.all? { |label| label.match?(PROFILE_LABEL) }
+
+            %w[aria-label aria-description title].any? { |key| !(label = item[key].to_s.strip).empty? && label != own } ||
+              marks.any? { |label| label != own }
+          end
+        end
+        return DOUBT if authors.any? { |candidate| Dom.ancestors_named(candidate, "cite").any? { |node| !around.include?(Dom.key(node)) && labelled.call(node) } }
+
+        cited, beside = authors.partition { |candidate| Dom.ancestors_named(candidate, "cite").any? { |node| !around.include?(Dom.key(node)) && !Dom.text(node).empty? } }
+                               .map { |links| links.map { |candidate| candidate["href"] } }
+        unless beside.empty?
+          keys = beside.map { |value| profile_key(value) }.uniq
+          return DOUBT unless (cited.map { |value| profile_key(value) } - keys).empty?
+
+          person = person_scope(source)
+          return (keys.size == 1 ? beside.first : DOUBT) if person.nil?
+          return person if person != DOUBT && keys == [profile_key(person)]
+
+          return DOUBT
+        end
+      end
+      link ? link["href"] : person_scope(source)
+    end
+
+    def profile_key(href)
+      value = href.to_s.strip
+      value = @urls&.target(value) || value
+      host = value[%r{\A(?:[a-z][a-z0-9+.-]*:)?//([^/?#]*)}i, 1].to_s.downcase
+      value = value.sub(%r{\A(?:[a-z][a-z0-9+.-]*:)?//[^/?#]*}i, "")
+      number = member_number(value, true)
+      return "#{host} #{installation(value)} member:#{number}" if number
+
+      "#{host} #{value.sub(%r{/(?=[?#]|\z)}, '')}"
+    end
+
+    def installation(value)
+      base, _, fragment = unreserved(value).partition("#")
+      path, mark, rest = base.partition("?")
+      query = mark + rest
+      router_value = router_route(path, query)
+      route = path =~ NUMBERED_ROUTE unless router_value || query.match?(/(?:\A\?|[&;])(?:u|user|member|author)(?:_?(?:id|number|no))?=\d+(?:[&;]|\z)/i) ||
+                                            query.match?(%r{\A\?/?(?:members?|users?|profile|u)/}i)
+      path = path[0, route] if route
+      segments = path.split("/").reject { |segment| segment.empty? || segment == "." }
+      segments.pop if !segments.empty? && segments.last.match?(BOARD_SCRIPT)
+      segments.pop while route && !segments.empty? && segments.last.match?(/\A(?:index|app)\.php\d?\z/i)
+      segments.pop if !route && !segments.empty? && path.end_with?(segments.last) && segments.last.match?(/\.(?:x?html?|shtml|xml|txt)\z/i)
+      client = fragment[%r{\A!?/((?:[^?]*/)?)(?:members?|users?|profile|u)/(?:[^/?]*\.)?\d+(?:[-/?.]|\z)}i, 1].to_s.split("/").reject(&:empty?)
+      router = router_value.to_s[%r{\A/?((?:[^/]+/)*)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i, 1].to_s.split("/").reject(&:empty?)
+      folder = segments.join("/")
+      folder = "#{folder}?#{router.join('/')}" unless router.empty?
+      client.empty? ? folder : "#{folder}##{client.join('/')}"
+    end
+
+    def person_scope(source)
+      holder = source
+      unless MemberPanel.typed_person?(source)
+        text = Dom.text(source)
+        inner = source.css("[itemscope], [typeof]").find { |node| Dom.text(node) == text }
+        source = inner if inner
+      end
+      return DOUBT if MemberPanel.related?(source, name_region(holder))
+
+      MemberPanel.person_around(source)
+    end
+
+    def name_region(node)
+      limit = Dom.text(node).length + MAX_LABELS
+      node = node.parent while node.parent&.element? && Dom.text(node.parent).length <= limit
+      node
     end
 
     # The names before the date, nearest first: a thread's header reads

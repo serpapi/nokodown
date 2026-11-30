@@ -39,7 +39,7 @@ module Nokodown
 
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content, url: @url).call
-      nodes, mode = select_content(body, metadata[:page_type], product_page)
+      nodes, mode = select_content(body, metadata[:page_type], product_page, urls)
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
     end
@@ -92,10 +92,10 @@ module Nokodown
       Markdown::RedundantImages.new(nodes, mode, urls).call
     end
 
-    def select_content(body, page_type, product_page)
+    def select_content(body, page_type, product_page, urls = nil)
       return [[body], :full] unless @main_content
 
-      attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
+      attribution = PostAttribution.new(body, urls).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it.
       boilerplate = Boilerplate.new(body).call

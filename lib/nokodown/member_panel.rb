@@ -14,6 +14,7 @@ module Nokodown
     ITEMPROPS = %w[author name].freeze
     STAMPS = "time, [datetime], [class]"
     DATE_CLASS = /date|time/.freeze
+    BLOCKS = %w[p div blockquote ul ol dl table pre section article aside header footer nav figure figcaption address details fieldset form main hgroup h1 h2 h3 h4 h5 h6].freeze
     # Dates that date the member, not the post.
     MEMBER_DATE = /\b(?:joined|join\s?date|member\ssince|registered|last\s(?:seen|active|visit)|local\stime)\b/i.freeze
     MEMBER_DATE_CLASS = /join|regist|last-?(?:seen|active|visit)|local-?time/.freeze
@@ -35,12 +36,19 @@ module Nokodown
     PHPBB_CUT = 39
     PHPBB_END = 10
     PHPBB_LONG = 55
-    NAMES = %w[id role aria-label aria-labelledby aria-describedby].freeze
+    NAMES = %w[id role aria-label aria-labelledby aria-describedby aria-description aria-details].freeze
+    MICRODATA = %w[itemprop itemscope itemid itemtype typeof property vocab resource about prefix].freeze
+    THEME = (NAMES + %w[title] + MICRODATA).freeze
+    OWN_MENU = (%w[id role aria-label aria-description aria-details title] + MICRODATA).freeze
     PLACED = %w[margin-left margin-right left max-width].freeze
     POPPER = ["", "position", "inset", "left", "top", "right", "bottom", "margin", "transform"].freeze
     IDENTITY = "~"
     LOOSE = "data-nokodown-loose"
+    SOURCE = "source"
     BOOTLIKE = "data-nokodown-bootlike"
+    META = "data-nokodown-meta"
+    LABEL = "data-nokodown-label"
+    ALT = "data-nokodown-alt"
     MAX_NAME = 60
     MAX_DATE = 50
     # A post's title and by-line come first, within this many characters.
@@ -57,14 +65,99 @@ module Nokodown
       if name && !bylined?(panel, name)
         date, loose = date(panel, name)
         line = line(panel.document, name, date)
-        line[LOOSE] = "" if loose && panel["class"].to_s.split.include?("postprofile") &&
-                            (panel.name == "dl" || (panel.name == "div" && panel["id"].to_s.match?(/\Aprofile\d+\z/)))
+        if loose && panel["class"].to_s.split.include?("postprofile") &&
+           (panel.name == "dl" || (panel.name == "div" && panel["id"].to_s.match?(/\Aprofile\d+\z/)))
+          if panel.key?(PostAttribution::REPLACED)
+            line[LOOSE] = SOURCE
+          elsif prosilver_author?(panel)
+            line[LOOSE] = panel.name
+          end
+        end
         panel.add_previous_sibling(line)
         line[BOOTLIKE] = "" if panel[PostAttribution::PANEL] && bootlike_panel?(panel)
         repeats(line, panel, name, source) if panel[PostAttribution::PANEL]
         line[PostAttribution::OWN] = PostAttribution::OWN_LINE if panel.key?(PostAttribution::OWN)
       end
       panel.remove
+    end
+
+    def prosilver_author?(panel)
+      parent = panel.parent or return true
+      bodies = parent.element_children.select { |node| node["class"].to_s.split.include?("postbody") }
+      bodies.empty? || bodies.any? { |body| body.css(".author").any? { |author| own_author?(author, body) } }
+    end
+
+    def own_author?(author, body)
+      undated = author.at_css("time").nil?
+      dated = ->(sibling) { sibling.name == "time" || published?(sibling) || !sibling.at_css("time, [itemprop~=datePublished]").nil? }
+      posted = lambda do |sibling|
+        date = sibling.name == "time" || published?(sibling) ? sibling : sibling.at_css("time, [itemprop~=datePublished]")
+        next false if date.nil?
+        next true if Dom.text(sibling) == Dom.text(date)
+
+        holders = Dom.ancestors_named(date, *BLOCKS).map { |node| Dom.key(node) }
+        path = []
+        node = date
+        while node&.element?
+          path << Dom.key(node)
+          node = node.parent
+        end
+        outer = BLOCKS.include?(sibling.name) ? sibling : Dom.ancestors_named(sibling, *BLOCKS).first
+        asides = 0
+        pending = sibling.element_children.map { |node| [node, outer && Dom.key(outer)] }
+        trailing = lambda do |node|
+          parent = node.parent
+          next false unless parent&.element? && path.include?(Dom.key(parent))
+          next false unless parent.children.none? { |child| child.text? && !child.content.strip.empty? }
+
+          before = node.previous_element
+          before = before.previous_element while before && !path.include?(Dom.key(before))
+          !before.nil?
+        end
+        loose_words = lambda do |node, inner|
+          next 0 if holders.first.nil? || inner == holders.first
+          next 0 unless node.element_children.all? { |child| path.include?(Dom.key(child)) }
+
+          node.children.sum { |child| child.text? ? Dom.squish(child.content).length : 0 }
+        end
+        asides += loose_words.call(sibling, outer && Dom.key(outer))
+        until pending.empty?
+          node, block = pending.shift
+          holds = path.include?(Dom.key(node))
+          if !holds && (BLOCKS.include?(node.name) || block != holders.first || trailing.call(node))
+            asides += Dom.text(node).length
+          else
+            inner = BLOCKS.include?(node.name) ? Dom.key(node) : block
+            asides += loose_words.call(node, inner) if holds
+            pending.concat(node.element_children.map { |child| [child, inner] })
+          end
+        end
+        Dom.text(sibling).length - asides <= Dom.text(date).length + 40
+      end
+      key = Dom.key(body)
+      depth = 0
+      node = author
+      while node&.element? && Dom.key(node) != key
+        return false if quote_like?(node)
+        return false if node.xpath("preceding-sibling::*").any? { |sibling| !heading_or_buttons?(sibling) || dated.call(sibling) }
+        return false if node.xpath("following-sibling::*").any? { |sibling| undated ? dated.call(sibling) : posted.call(sibling) }
+
+        depth += 1 unless node == author
+        node = node.parent
+      end
+      depth <= 1
+    end
+
+    def published?(node)
+      node["itemprop"].to_s.split.include?("datePublished")
+    end
+
+    def quote_like?(node)
+      %w[blockquote q figure cite footer].include?(node.name) || "#{node['class']} #{node['id']} #{node['role']}".match?(/quote/i)
+    end
+
+    def heading_or_buttons?(node)
+      node.name.match?(/\A(h[1-6]|ul|ol)\z/) || node["class"].to_s.split.include?("ignore")
     end
 
     def repeats(line, panel, name, source)
@@ -77,7 +170,7 @@ module Nokodown
     def profile_href(panel, name, source)
       link = link_around(source, panel) || source.css("a[href]").find { |inner| Dom.text(inner).casecmp?(name) }
       links = panel.css("a[href]").reject { |candidate| contact?(candidate, panel) && !author_rel?(candidate) }
-      return link ? link["href"] : identity(panel.css("a[href]")) if links.empty?
+      return link ? link["href"] : person_or_identity(panel, source) if links.empty?
 
       named = links.select do |candidate|
         Dom.text(candidate).casecmp?(name) && name.match?(LETTER) && !shows_address?(candidate)
@@ -86,10 +179,165 @@ module Nokodown
 
       hrefs = link ? [link["href"]] : links.select { |candidate| !opener?(candidate) && (avatar_link?(candidate) || profile_link?(candidate)) }.map { |candidate| candidate["href"] }
       hrefs = (hrefs + named).uniq
-      return identity(panel.css("a[href]")) if hrefs.empty?
+      return person_or_identity(panel, source) if hrefs.empty?
 
       hrefs.size == 1 ? hrefs.first : false
     end
+
+    def person_or_identity(panel, source)
+      id = person_id(panel, source)
+      id.nil? ? identity(panel.css("a[href]")) : id
+    end
+
+    def person_id(panel, source)
+      unless microdata_person(source) || rdfa_person(source)
+        text = Dom.text(source)
+        inner = source.css("[itemscope], [typeof]").find { |node| Dom.text(node) == text }
+        source = inner if inner
+      end
+      return false if related?(source, panel)
+
+      around = person_around(source, panel)
+      return around if around
+
+      own = microdata_person(panel) || rdfa_person(panel)
+      return (item_below?(source, panel) ? false : own) if own
+
+      false if panel.css("[itemscope], [typeof]").any? { |node| microdata_person(node) || rdfa_person(node) }
+    end
+
+    def item_below?(node, stop)
+      stop_key = Dom.key(stop)
+      while node&.element? && Dom.key(node) != stop_key
+        return true if node.key?("itemscope") || node.key?("typeof")
+
+        node = node.parent
+      end
+      false
+    end
+
+    def related?(node, panel)
+      text = Dom.text(node)
+      items = node.css("*").select { |inner| Dom.text(inner) == text }
+      inside = items.size
+      stop_key = Dom.key(panel)
+      while node&.element?
+        items << node
+        break if Dom.key(node) == stop_key
+
+        node = node.parent
+      end
+      ids = []
+      people = []
+      items.each_with_index do |item, index|
+        about = item["about"].to_s.strip
+        object = (item["resource"] || item["href"] || item["src"]).to_s.strip
+        if item.key?("typeof")
+          return true if !about.empty? && !object.empty? && (about != object || expand(item, about) != expand(item, object))
+          terms = "#{item['rel']} #{item['rev']}"
+          hanging = !about.empty? && object.empty? && !terms.strip.empty? &&
+                    (terms.include?(":") || ([item] + item.ancestors.to_a).any? { |scope| scope.element? && scope.key?("vocab") })
+          return true if hanging && (index > inside || (index == inside && (item.key?(META) || !item.css("[property], [#{META}]").empty?)))
+        else
+          terms = "#{item['rel']} #{item['rev']}"
+          relation = terms.include?(":") || item.key?("property") ||
+                     (!terms.strip.empty? && ([item] + item.ancestors.to_a).any? { |scope| scope.element? && scope.key?("vocab") })
+          held = relation && !object.empty? && subject(item)
+          return true if held && !held.empty? && (object != held || expand(item, object) != subject(item, true))
+          return true if relation && object.empty? && !terms.strip.empty? && !subject(item).to_s.empty?
+
+          ids << about unless about.empty?
+        end
+
+        id = microdata_person(item) || rdfa_person(item)
+        ids << id if id
+        people << id if typed_person?(item)
+      end
+      ids.uniq.size > 1 || (people.size > 1 && people.include?(nil))
+    end
+
+    def subject(node, expanded = false)
+      node.ancestors.each do |ancestor|
+        break unless ancestor.element?
+
+        value = ancestor["about"] if ancestor.key?("about")
+        value ||= ancestor["resource"] if ancestor.key?("typeof") && ancestor.key?("resource")
+        next if value.nil?
+
+        value = value.to_s.strip
+        return expanded ? expand(ancestor, value) : value
+      end
+      nil
+    end
+
+    def typed_person?(node)
+      (node.key?("itemscope") && node["itemtype"].to_s.split.any? { |type| type.match?(%r{/Person/?\z}i) }) ||
+        (node.key?("typeof") && node["typeof"].to_s.split.any? { |type| type.match?(%r{(?:\A|[:/])Person/?\z}i) })
+    end
+
+    def person_around(node, stop = nil)
+      stop_key = stop && Dom.key(stop)
+      while node&.element? && (stop_key.nil? || Dom.key(node) != stop_key)
+        return microdata_person(node) || rdfa_person(node) if node.key?("itemscope") || node.key?("typeof")
+
+        node = node.parent
+      end
+      nil
+    end
+
+    def microdata_person(node)
+      id = node["itemid"].to_s.strip
+      person = node["itemtype"].to_s.split.any? { |type| type.match?(%r{\Ahttps?://schema\.org/Person/?\z}i) }
+      id if node.key?("itemscope") && person && !id.empty?
+    end
+
+    def rdfa_person(node)
+      return unless node.key?("typeof")
+
+      id = (node["about"] || node["resource"]).to_s.strip
+      vocab = ([node] + node.ancestors.to_a).find { |ancestor| ancestor.element? && ancestor.key?("vocab") }
+      schema = vocab && vocab["vocab"].to_s.strip.match?(PERSON_VOCAB)
+      bound = bindings(node)
+      prefixes = bound.select { |_, uri| uri.match?(PERSON_VOCAB) }.keys
+      person = node["typeof"].to_s.split.any? do |type|
+        type.match?(%r{\Ahttps?://(?:schema\.org/|xmlns\.com/foaf/0\.1/)Person/?\z}i) || (schema && type.match?(/\APerson\z/i)) ||
+          prefixes.any? { |prefix| type.casecmp?("#{prefix}:Person") }
+      end
+      return unless person && !id.empty?
+
+      expand(node, id, bound)
+    end
+
+    def bindings(node)
+      bound = {}
+      ([node] + node.ancestors.to_a).each do |ancestor|
+        next unless ancestor.element?
+
+        own = {}
+        ancestor.attribute_nodes.each do |attribute|
+          own[attribute.name.downcase.delete_prefix("xmlns:")] = attribute.value.to_s.strip if attribute.name.downcase.start_with?("xmlns:")
+        end
+        ancestor["prefix"].to_s.scan(/(\S+):\s+(\S+)/).each { |name, uri| own[name.downcase] = uri } if ancestor.key?("prefix")
+        own.each { |name, uri| bound[name] ||= uri }
+      end
+      bound["schema"] ||= "https://schema.org/"
+      bound["foaf"] ||= "http://xmlns.com/foaf/0.1/"
+      bound
+    end
+
+    def expand(node, id, bound = nil)
+      curie = id.match(CURIE) unless id.empty? || (bound.nil? && id.match?(%r{\A[a-z][a-z0-9+.-]*://}i))
+      return id unless curie
+
+      bound ||= bindings(node)
+      bound.key?(curie[1].downcase) ? "#{bound[curie[1].downcase]}#{curie[2]}" : id
+    end
+
+    NAME_START = "\\p{L}_A-Za-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C\\u200D" \
+                 "\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}"
+    CURIE = /\A\[?([#{NAME_START}][#{NAME_START}\p{N}\p{M}\p{Pc}\u00B7\u0300-\u036F\u203F\u2040.-]*):([^\]]*)\]?\z/.freeze
+
+    PERSON_VOCAB = %r{\A(?:https?://schema\.org/?|https?://xmlns\.com/foaf/0\.1/?)\z}i.freeze
 
     def identity(links)
       mails = links.map { |candidate| candidate["href"].to_s.strip.delete("\t\n\r") }.select { |href| href.match?(MAILTO) }.uniq
@@ -133,7 +381,7 @@ module Nokodown
       outer = dropdown["class"].to_s.split
       toggles = dropdown.element_children.reject { |child| Dom.key(child) == Dom.key(node) }
       return false unless outer.include?("dropdown") && !outer.include?("show") && !expanded?(dropdown, outer) &&
-                          NAMES.none? { |name| node.key?(name) } && toggles.size <= 1
+                          THEME.none? { |name| node.key?(name) || dropdown.key?(name) } && toggles.size <= 1
 
       shown = bootstrap_open?(node, classes, toggles, panel)
       (shown || (!classes.include?("show") && !expanded?(node, classes))) && toggles.all? do |toggle|
@@ -155,6 +403,7 @@ module Nokodown
       row = panel.parent
       box = row&.parent
       panel.name == "div" && panel["id"].to_s.match?(/\Aprofile\d+\z/) && panel["class"].to_s.split.include?("postprofile") &&
+        MICRODATA.none? { |key| panel.key?(key) } &&
         body && body.name == "div" && body["class"].to_s.split.include?("postbody") &&
         row.name == "div" && row["class"].to_s.split.include?("row") &&
         box&.element? && box.name == "div" && box["class"].to_s.split.include?("card-body") &&
@@ -440,15 +689,22 @@ module Nokodown
       field = nil
       panel.css(STAMPS).each do |stamp|
         unless stamp?(stamp, own)
-          field ||= stamp if own && stamp?(stamp, false)
+          if !field && own && stamp?(stamp, false)
+            text = Dom.text(widened(stamp, panel, name))
+            field = text if date_text?(text, name) && !text.match?(MEMBER_DATE)
+          end
           next
         end
 
         text = Dom.text(widened(stamp, panel, name))
-        return [text, contact_icon?(stamp) && contact_menu?(stamp, panel)] if date_text?(text, name) && !text.match?(MEMBER_DATE)
+        next unless date_text?(text, name) && !text.match?(MEMBER_DATE)
+
+        loose = contact_icon?(stamp) && contact_menu?(stamp, panel)
+        return [field, true] if field && contact_icon?(stamp)
+
+        return [text, loose]
       end
-      text = field && Dom.text(widened(field, panel, name))
-      return [text, true] if text && date_text?(text, name) && !text.match?(MEMBER_DATE)
+      return [field, true] if field
 
       nil
     end
@@ -462,8 +718,8 @@ module Nokodown
         if classes.include?("contact-icons") && classes.include?("dropdown-contents")
           dropdown = node.parent
           return false if node.name != "div" || expanded?(node, classes) || !dropdown&.element? || dropdown.name != "div" ||
-                          Dom.key(dropdown) == Dom.key(panel) || %w[id role aria-label].any? { |name| node.key?(name) } ||
-                          !alone?(node, dropdown)
+                          Dom.key(dropdown) == Dom.key(panel) || OWN_MENU.any? { |name| node.key?(name) } ||
+                          !alone?(node, dropdown) || named_menu?(dropdown, panel)
 
           outer = dropdown["class"].to_s.split
           return outer.include?("dropdown") &&
@@ -477,8 +733,15 @@ module Nokodown
 
     def contact_row?(dropdown, panel)
       row = dropdown.parent&.parent
-      row&.element? && row.name == "dd" && row["class"].to_s.split.include?("profile-contact") &&
-        Dom.key(row.parent) == Dom.key(panel)
+      row&.element? && row.name == "dd" && row["class"].to_s.split == ["profile-contact"] &&
+        THEME.none? { |name| row.key?(name) } && Dom.key(row.parent) == Dom.key(panel)
+    end
+
+    def named_menu?(dropdown, panel)
+      key = Dom.key(panel)
+      [dropdown, dropdown.parent, dropdown.parent&.parent].any? do |node|
+        node&.element? && Dom.key(node) != key && THEME.any? { |name| node.key?(name) }
+      end
     end
 
     def opened?(dropdown)
@@ -487,7 +750,8 @@ module Nokodown
 
       classes = node["class"].to_s.split
       (%w[dropdown-container dropdown-visible visible] - classes).empty? && (classes & %w[dropdown-up dropdown-down]).any? &&
-        toggled?(dropdown["style"].to_s) && NAMES.none? { |name| dropdown.key?(name) } && !node.at_css("[aria-expanded=true]")
+        toggled?(dropdown["style"].to_s) && THEME.none? { |name| dropdown.key?(name) || node.key?(name) } &&
+        !node.at_css("[aria-expanded=true]")
     end
 
     def toggled?(style)
@@ -499,6 +763,7 @@ module Nokodown
     def prosilver_panel?(panel)
       holder = panel.parent
       panel.name == "dl" && panel["class"].to_s.split.include?("postprofile") &&
+        MICRODATA.none? { |key| panel.key?(key) } &&
         [panel.previous_element, panel.next_element].any? { |side| side && side.name == "div" && side["class"].to_s.split.include?("postbody") } &&
         holder&.element? && holder.name == "div" && holder["class"].to_s.split.include?("inner") &&
         numbered?(panel, holder.parent, "post")
@@ -506,7 +771,12 @@ module Nokodown
 
     def numbered?(panel, box, name)
       number = panel["id"].to_s[/\Aprofile(\d+)\z/, 1]
-      !number.nil? && box&.element? && box.name == "div" && box["class"].to_s.split.include?(name) && box["id"] == "p#{number}"
+      return false unless !number.nil? && box&.element? && box.name == "div" && box["class"].to_s.split.include?(name)
+      return box["id"] == "p#{number}" if box.key?("id")
+
+      anchor = box.previous_element
+      !anchor.nil? && anchor.name == "div" && anchor["class"].to_s.split == ["hiddenanchor"] && anchor["id"] == "p#{number}" &&
+        anchor.children.empty?
     end
 
     def alone?(menu, dropdown)
@@ -542,7 +812,7 @@ module Nokodown
     def postprofile?(row)
       list = row.parent
       return false unless list&.element? && list["class"].to_s.split.include?("postprofile")
-      labels = NAMES - ["id"] + ["itemprop"]
+      labels = THEME - ["id"]
       return false if labels.any? { |name| list.key?(name) } || (labels + ["id"]).any? { |name| row.key?(name) }
 
       return false unless [list.previous_element, list.next_element].any? { |side| side && side.name == "div" && side["class"].to_s.split.include?("postbody") }
