@@ -384,7 +384,7 @@ module Nokodown
       def embed(node)
         return [] unless @links && Preprocessor.video_embed?(node["src"])
 
-        url = @inline.link_url(Image.video_page(UrlResolver.normalize(node["src"])))
+        url = @inline.link_url(Image.video_page(UrlResolver.normalize(node["src"])), player: true)
         return [] unless url&.match?(%r{\A(?:https?:)?//}i)
 
         title = Dom.squish(node["title"].to_s)
