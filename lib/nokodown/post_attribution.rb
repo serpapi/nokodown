@@ -52,11 +52,18 @@ module Nokodown
     DATE = "data-nokodown-date"
     REPLACED = "data-nokodown-replaced"
     SUBJECT = "data-nokodown-subject"
+    QUOTED_SUBJECT = "quote"
+    ACCOUNT = "data-user-id"
+    TITLE = "data-nokodown-title"
     HEADINGS = "h1, h2, h3, h4, h5, h6"
     POST = "data-nokodown-post"
     LINE = "data-nokodown-line"
     PANEL = "data-nokodown-panel"
     REPEAT = "data-nokodown-repeat"
+    OWNER = "data-nokodown-owner"
+    OWN = "data-nokodown-own"
+    OWN_PANEL = ""
+    OWN_LINE = "line"
     MORE = "+"
     MAX_STEPS = 500
     SHOWN = %w[img picture video audio iframe embed object svg canvas math input hr].freeze
@@ -99,7 +106,7 @@ module Nokodown
             return false
           elsif node.element? && node[LINE]
             return rendered?(node, roots) && same_line?(repeat, node, urls) && !preceded?(repeat, node, roots)
-          elsif node.element? && (node[REPEAT] || node[SUBJECT])
+          elsif node.element? && (node[REPEAT] || post_subject?(node, repeat))
             node = following(node, nodes, roots)
           elsif node.element?
             return false if SHOWN.include?(node.name)
@@ -124,7 +131,9 @@ module Nokodown
 
       def preceded?(repeat, line, roots)
         post = Set.new
-        node = line
+        owner = owner_of(line)
+        panel_owner = owner && owner_of(repeat)
+        node = panel_owner && Dom.key(owner) == Dom.key(panel_owner) ? owner : line
         while node&.element?
           post << Dom.key(node)
           node = node.parent
@@ -142,6 +151,12 @@ module Nokodown
           end
         end
         true
+      end
+
+      def owner_of(line)
+        node = line.parent
+        node = node.parent while node&.element? && !node.key?(OWNER)
+        node if node&.element?
       end
 
       def rendered?(line, roots)
@@ -177,6 +192,13 @@ module Nokodown
         nodes[index + 1]
       end
 
+      def post_subject?(node, repeat)
+        return false unless node[SUBJECT] == "" || node[TITLE]
+
+        key = Dom.key(node.parent)
+        repeat.ancestors.none? { |ancestor| ancestor.element? && Dom.key(ancestor) == key }
+      end
+
       def same_line?(repeat, line, urls)
         number, href = mark(repeat)
         own_number, own_href = mark(line)
@@ -186,7 +208,7 @@ module Nokodown
         own_name, own_date = parts(line)
         return false if name.nil? || own_name.nil?
 
-        name.sub(BY, "").casecmp?(own_name) && (date.empty? || date.casecmp?(own_date))
+        name.sub(BY, "").strip.casecmp?(own_name) && (date.empty? || date.casecmp?(own_date))
       end
 
       def mark(line)
@@ -396,7 +418,7 @@ module Nokodown
       shown = date_text(post.date)
       body[DATE] = shown if shown
       subjects = subjects(post, body)
-      subjects.each { |subject| subject[SUBJECT] = "" }
+      subjects.each { |subject| subject[SUBJECT] = in_quote?(subject, post.node) ? QUOTED_SUBJECT : "" }
       replaced(post, subjects).each { |node| node[REPLACED] = "" }
     end
 
@@ -408,8 +430,25 @@ module Nokodown
     def subjects(post, body)
       post.node.css(HEADINGS).reject do |heading|
         @authors.include?(Dom.key(heading)) || inside?(post.date, heading) || inside?(heading, body) ||
-          quoted?(heading) || title?(heading) || heading.ancestors.any? { |ancestor| ancestor.element? && MemberPanel.panel?(ancestor) }
+          quoted?(heading) || repeated_title?(heading) ||
+          heading.ancestors.any? { |ancestor| ancestor.element? && MemberPanel.panel?(ancestor) }
       end
+    end
+
+    def in_quote?(heading, post_node)
+      stop = Dom.key(post_node)
+      heading.ancestors.each do |ancestor|
+        break if !ancestor.element? || Dom.key(ancestor) == stop
+        return true if quote?(ancestor)
+      end
+      false
+    end
+
+    def repeated_title?(heading)
+      return false unless title?(heading)
+
+      heading[TITLE] = ""
+      true
     end
 
     def title?(heading)
@@ -431,12 +470,19 @@ module Nokodown
       panels = @body.css(PANEL_CANDIDATES).select { |node| MemberPanel.panel?(node) }
       return if panels.empty?
 
+      bodies = posts.group_by { |post| Dom.key(post.node) }.transform_values { |group| group.map { |post| post.placement.body } }
+      panels.each { |panel| panel[OWN] = "" if own_panel?(panel, bodies) }
       panel_keys = panels.map { |panel| Dom.key(panel) }.to_set
       posts = posts.reject { |post| in_panel?(post, panel_keys) }
       numbers = {}
+      accounts = {}
+      names = {}
       posts.each_with_index do |post, index|
         post.placement.body[POST] = [index, href(post.author)].compact.join(" ")
+        post.node[OWNER] = ""
         numbers[Dom.key(post.node)] = index.to_s
+        accounts[index.to_s] = account(post.author)
+        names[index.to_s] = post.placement.body[AUTHOR]
       end
       rows = rows(posts, numbers)
       kinds = posts.flat_map { |post| post_kinds(post.node) }.to_set
@@ -445,9 +491,92 @@ module Nokodown
       column_keys = {}
       columns = {}
       holds = {}
+      described = described_ids
       panels.each do |panel|
-        panel[PANEL] = panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds) || ""
+        number = panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds)
+        post = number&.chomp(MORE)
+        named = number && MemberPanel.named(panel)
+        number = nil if number && (other_name?(named, names[post]) || other_account?(panel, named, accounts[post]) || described?(panel, described))
+        panel[PANEL] = number || ""
       end
+    end
+
+    def own_panel?(panel, bodies)
+      return false if !panel.key?("class") || quoted?(panel)
+
+      panel_key = Dom.key(panel)
+      path = []
+      node = panel.parent
+      while node&.element?
+        path << node
+        node = node.parent
+      end
+      keys = path.map { |ancestor| Dom.key(ancestor) }.to_set << panel_key
+      path.any? do |ancestor|
+        key = Dom.key(ancestor)
+        bodies.fetch(key, []).any? { |body| !keys.include?(Dom.key(body)) && !below?(body, panel_key, key) }
+      end
+    end
+
+    def below?(node, inner, outer)
+      until node.nil? || !node.element? || Dom.key(node) == outer
+        return true if Dom.key(node) == inner
+
+        node = node.parent
+      end
+      false
+    end
+
+    def other_name?(named, name)
+      return true if name.nil?
+
+      text, = named
+      text.nil? || !Dom.squish(Dom.squish(text).sub(BY, "")).casecmp?(Dom.squish(name))
+    end
+
+    def account(author)
+      holder = author.key?(ACCOUNT) ? author : author.at_css("[#{ACCOUNT}]")
+      holder && holder[ACCOUNT]
+    end
+
+    def other_account?(panel, named, account)
+      return false unless account
+
+      _, source = named
+      named = source && name_account(source, panel)
+      return named[ACCOUNT] != account if named
+
+      ids = panel.css("[#{ACCOUNT}]").map { |node| node[ACCOUNT] }
+      ids << panel[ACCOUNT] if panel.key?(ACCOUNT)
+      !ids.empty? && !ids.include?(account)
+    end
+
+    def name_account(source, panel)
+      return source if source.key?(ACCOUNT)
+
+      inner = source.at_css("[#{ACCOUNT}]")
+      return inner if inner
+
+      key = Dom.key(panel)
+      node = source.parent
+      while node&.element? && Dom.key(node) != key
+        return node if node.key?(ACCOUNT)
+
+        node = node.parent
+      end
+      panel if panel.key?(ACCOUNT)
+    end
+
+    def described_ids
+      @body.css("[aria-describedby], [aria-labelledby]").each_with_object(Set.new) do |node, ids|
+        "#{node['aria-describedby']} #{node['aria-labelledby']}".split.each { |id| ids << id }
+      end
+    end
+
+    def described?(panel, described)
+      return false if described.empty?
+
+      described.include?(panel["id"]) || panel.css("[id]").any? { |node| described.include?(node["id"]) }
     end
 
     def panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds)

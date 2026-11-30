@@ -176,7 +176,54 @@ module Nokodown
     def class_noise?(node)
       return false if !@prose_blocks.empty? && prose_part?(node)
 
-      furniture_class?(node) && !content_note?(node) && (@card_bases.empty? || !card?(node))
+      furniture_class?(node) && !content_note?(node) && (@card_bases.empty? || post_panel?(node) || !card?(node))
+    end
+
+    def post_panel?(node)
+      return false if node[PostAttribution::PANEL].to_s.empty? || !MemberPanel.panel?(node)
+      return false if card_row?(node)
+
+      ancestors = node.ancestors.select(&:element?)
+      return false if ancestors.any? { |ancestor| ancestor.key?(PostAttribution::POST) }
+
+      owner = ancestors.find { |ancestor| ancestor.key?(PostAttribution::OWNER) }
+      body = owner&.at_css("[#{PostAttribution::POST}]")
+      body.nil? || Dom.key(node).to_i < Dom.key(body).to_i
+    end
+
+    def card_row?(node)
+      holder = node
+      depth = 0
+      loop do
+        return false unless holder.parent&.element?
+        return true if holder.parent.element_children.any? do |sibling|
+          Dom.key(sibling) != Dom.key(holder) && lone_cards(sibling).any? { |card| alike_card?(node, card) }
+        end
+        break unless depth < 2 && holder.parent.element_children.size == 1
+
+        holder = holder.parent
+        depth += 1
+      end
+      false
+    end
+
+    def lone_cards(node)
+      cards = [node]
+      2.times do
+        children = cards.last.element_children
+        break unless children.size == 1
+
+        cards << children.first
+      end
+      cards
+    end
+
+    def alike_card?(node, sibling)
+      classes = base_classes(node["class"])
+      return false if sibling.name != node.name && (!MemberPanel.panel?(sibling) || Dom.text(sibling).empty?)
+
+      others = base_classes(sibling["class"])
+      others == classes || (!others.empty? && (others - classes).empty?) || (!classes.empty? && (classes - others).empty?)
     end
 
     # Fine print about the site is furniture, but a note on the content right

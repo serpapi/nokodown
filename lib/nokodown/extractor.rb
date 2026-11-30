@@ -171,8 +171,10 @@ module Nokodown
     end
 
     def almost_nothing_kept?(copies, nodes)
-      kept = copies.sum { |node| Dom.text(node).length }
-      kept < MIN_ARTICLE_LENGTH && kept < nodes.sum { |node| Dom.text(node).length } * 0.25
+      return false if Pruner.length_at_least(copies) >= MIN_ARTICLE_LENGTH
+
+      kept = Pruner.length_without_own(copies)
+      kept < MIN_ARTICLE_LENGTH && kept < Pruner.length_without_own(nodes) * 0.25
     end
 
     # One H1 at the top: the page's own if the content opens with one,

@@ -193,19 +193,94 @@ RSpec.describe Nokodown::PostAttribution do
     end
   end
 
-  it "writes one line where the post's subject stands between the member panel and the post's line" do
-    posts = [["wren", 3, "Starter", question], ["basil", 5, "Re: Starter", answer]].map do |name, day, subject, body|
-      "<div id='p#{day}' class='post has-profile'><div class='inner'>" \
-        "<dl class='postprofile'><dt><a class='username' href='/members/#{name}'>#{name}</a></dt>" \
-        "<dd class='profile-posts'><strong>Posts:</strong> 41</dd></dl>" \
-        "<div class='postbody'><h3><a href='#p#{day}'>#{subject}</a></h3>" \
-        "<p class='author'>by <strong><a class='username' href='/members/#{name}'>#{name}</a></strong> " \
-        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
+  it "writes one line when the member panel's cell and the post's cell both name the poster" do
+    user = ->(name) { "<a class='username' href='/members/#{name}'>#{name}</a>" }
+    post = lambda do |name, day|
+      "<article class='message'><div class='message-inner'><div class='message-cell message-cell--user'>" \
+        "<section class='message-user'><h4 class='message-name'>#{user.call(name)}</h4>" \
+        "<div class='message-date'><time datetime='2024-05-0#{day}'>May #{day}, 2024</time></div></section></div>" \
+        "<div class='message-cell message-cell--main'><header class='message-attribution'>#{user.call(name)} " \
+        "<a href='/posts/#{day}'><time datetime='2024-05-0#{day}'>May #{day}, 2024</time></a></header>" \
+        "<div class='message-content'><p>#{name == 'wren' ? question : answer}</p></div></div></div></article>"
     end
-    markdown = thread(posts, head: '<meta name="generator" content="phpBB">')
+    markdown = thread([post.call("wren", 3), post.call("basil", 5)])
 
-    markdown.should include("### Re: Starter\n\n**basil** · May 5, 2024\n\n#{answer}")
+    markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+    markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
     markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
+  end
+
+  it "writes one line where the post's subject stands between the member panel and the post's line" do
+    title = "Sourdough starter smells like acetone"
+    %w[by door].each do |by|
+      posts = [["wren", 3, title, question], ["basil", 5, "Re: Starter", answer], ["lark", 7, "Re: Starter", answer]]
+      posts = posts.map do |name, day, subject, body|
+        "<div id='p#{day}' class='post has-profile'><div class='inner'>" \
+          "<dl class='postprofile'><dt><a class='username' href='/members/#{name}'>#{name}</a></dt>" \
+          "<dd class='profile-posts'><strong>Posts:</strong> <a href='/search?author=#{name}'>41</a></dd>" \
+          "<dd class='profile-joined'><strong>Joined:</strong> Fri Oct 14, 2016 12:00 pm</dd></dl>" \
+          "<div class='postbody'><h3><a href='#p#{day}'>#{subject}</a></h3>" \
+          "<p class='author'>#{by} <strong><a class='username' href='/members/#{name}'>#{name}</a></strong> " \
+          "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
+      end
+      [posts.first(2), posts].each do |thread_posts|
+        markdown = thread(thread_posts, head: '<meta name="generator" content="phpBB">')
+
+        markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+        markdown.should include("### Re: Starter\n\n**basil** · May 5, 2024\n\n#{answer}")
+        markdown.scan(/\*\*(?:wren|basil|lark)\*\*/).size.should == thread_posts.size
+      end
+    end
+  end
+
+  it "writes one line where the member panel names the poster in no link beside a linked post count" do
+    contact = lambda do |day|
+      "<dd class='profile-contact'><strong>Contact:</strong><a href='#' class='dropdown-trigger' title='Contact'><span class='sr-only'>Contact</span></a>" \
+        "<a href='./ucp.php?i=pm&amp;mode=compose&amp;p=#{day}'><span class='contact-icon pm-icon'>Send private message</span></a></dd>"
+    end
+    field_set = lambda do |pairs|
+      lambda do |_day|
+        pairs.map do |label, url, text, kind|
+          "<dd class='profile-custom-field'><strong>#{label}:</strong> <a class='#{kind || 'postlink'}' href='#{url}'>#{text || url}</a></dd>"
+        end.join
+      end
+    end
+    fields = field_set.call([["Code forge", "https://forge.example.net/profile/wren"], ["Community", "https://community.example.net/account/wren"]])
+    local = field_set.call([["My gallery", "https://example.com/gallery/profile/wren", "gallery/profile/wren"],
+                            ["Member journal", "https://example.com/journal/account/wren", "journal/account/wren"]])
+    scripts = field_set.call([["My gallery", "https://example.com/ucp.php?i=profile&amp;mode=signature", "ucp.php?i=profile&amp;mode=signature", "postlink-local"],
+                              ["Member journal", "https://example.com/ucp.php?i=profile&amp;mode=avatar", "ucp.php?i=profile&amp;mode=avatar", "postlink-local"]])
+    long = "https://workshop.example/members/long-community-name/member-resources"
+    shortened = field_set.call([["My gallery", "#{long}/profile/ab", "https://workshop.example/members/long-c ... profile/ab"],
+                                ["Member journal", "#{long}/account/ab", "https://workshop.example/members/long-c ... account/ab"]])
+    mail = field_set.call([["Workshop", "mailto:account@workshop.example", "account@workshop.example"],
+                           ["Society", "mailto:profile@society.example", "profile@society.example"]])
+    index = field_set.call([["Home page", "https://example.com/index.php", "index.php", "postlink-local"]])
+    contacts = lambda do |_day|
+      "<dd class='profile-contact'><strong>Contact:</strong><div class='dropdown'><div class='dropdown-contents contact-icons'>" \
+        "<a href='https://github.com/wrenbakes' title='GitHub profile'><span class='contact-icon'>GitHub profile</span></a>" \
+        "<a href='https://social.example/@wrenbakes' title='Mastodon account'><span class='contact-icon'>Mastodon account</span></a>" \
+        "<a href='http://facebook.com/facebook/' title='Facebook'><span class='contact-icon'>Facebook</span></a></div></div></dd>"
+    end
+    [["", "wren"], [contact, "wren"], ["", "41"], [fields, "wren"], [local, "wren"], [scripts, "wren"], [shortened, "wren"], [mail, "wren"],
+     [contacts, "wren"], [contacts, "Facebook"], ["", "@wren"], ["", "@ wren"], [index, "index.php"]].each do |extra, first|
+      more = [fields, local, scripts, shortened, mail, contacts].include?(extra) ? " I fed it at the same hour each day, kept it in a clean jar on the kitchen counter, and used the same flour throughout." : ""
+      posts = [[first, 3, "Starter", question + more], ["basil", 5, "Re: Starter", answer + more]].map do |name, day, subject, body|
+        "<div id='p#{day}' class='post has-profile'><div class='inner'>" \
+          "<dl class='postprofile'><dt><strong><span class='username'>#{name}</span></strong></dt>" \
+          "<dd class='profile-posts'><strong>Posts:</strong> <a href='./search.php?author_id=#{day}&amp;sr=posts'>41</a></dd>" \
+          "#{extra.respond_to?(:call) ? extra.call(day) : extra}</dl>" \
+          "<div class='postbody'><h3><a href='#p#{day}'>#{subject}</a></h3>" \
+          "<p class='author'>by <strong><span class='username'>#{name}</span></strong> " \
+          "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
+      end
+      markdown = thread(posts, head: '<meta name="generator" content="phpBB">')
+
+      shown = first.sub(/\A@\s*/, "")
+      markdown.should include("**#{shown}** · May 3, 2024\n\n#{question}")
+      markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
+      markdown.scan(/\*\*(?:@\s*)?(?:#{shown}|basil)\*\*/).size.should == 2
+    end
   end
 
   it "keeps the member panel's line when its column holds more" do
@@ -385,7 +460,13 @@ RSpec.describe Nokodown::PostAttribution do
       "#{head}<p>Laatst bewerkt door</p>#{panel}" => "Laatst bewerkt door\n\n**wren**\n\n**basil**",
       "#{head}<p>最終編集者</p>#{panel}" => "最終編集者\n\n**wren**\n\n**basil**",
       "#{head}<p>I independently reproduced this.</p>#{panel}" => "I independently reproduced this.\n\n**wren**\n\n**basil**",
-      "#{head}<blockquote>Mix again tomorrow.</blockquote><div class='citation'>#{panel}</div>" => "> Mix again tomorrow.\n\n**wren**\n\n**basil**"
+      "#{head}<blockquote>Mix again tomorrow.</blockquote><div class='citation'>#{panel}</div>" => "> Mix again tomorrow.\n\n**wren**\n\n**basil**",
+      "<div class='edit'>Last edited by —</div><div class='message-inner'>#{panel}#{head}</div>" =>
+        "Last edited by —\n\n**wren**\n\n**wren** · May 3, 2024",
+      "#{panel}<h3>Verified by the above contributor</h3>#{head}" =>
+        "**wren**\n\n### Verified by the above contributor\n\n**wren** · May 3, 2024",
+      "#{panel}<div role='blockquote'><h3>“Keep the lid loose.”</h3></div>#{head}" =>
+        "**wren**\n\n### “Keep the lid loose.”\n\n**wren** · May 3, 2024"
     }.each do |inner, shown|
       markdown = thread([
         "<article class='message'>#{inner}</article>",
@@ -402,7 +483,9 @@ RSpec.describe Nokodown::PostAttribution do
     {
       "<div class='quote'><div class='message-user'>#{user}</div><a href='/log.pdf'>Log</a></div>#{head}" => "[Log](https://example.com/log.pdf)",
       "#{head}<div class='attachment'><div class='user-info'>#{user}</div><a href='/log.pdf'>Mixing log</a></div>" =>
-        "[Mixing log](https://example.com/log.pdf)"
+        "[Mixing log](https://example.com/log.pdf)",
+      "#{head}<div class='attachments'><div class='message-user'>#{user}</div><ul><li><a href='/log.pdf'>Mixing log</a></li></ul></div>" =>
+        "- [Mixing log](https://example.com/log.pdf)"
     }.each do |inner, shown|
       markdown = thread([
         "<article class='message'>#{inner}</article>",
@@ -411,6 +494,376 @@ RSpec.describe Nokodown::PostAttribution do
 
       markdown.should include(shown)
       markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+    end
+  end
+
+  it "keeps the member cards a post's body lists" do
+    cards = [%w[Aster Lab\ safety\ officer], %w[Moss Instrumentation\ engineer], %w[Lark Sample\ custodian]].each_with_index.map do |(name, role), index|
+      "<div class='user-info'><a class='username' href='/members/#{87 + index}'>#{name}</a> " \
+        "<span>#{role} · <a href='/reports/#{87 + index}.pdf'>Report #{index}</a></span></div>"
+    end
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<div class='message-content'><p>The starter doubled in volume overnight.</p><h3>Contributors</h3>#{cards.join}</div></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave some room in the jar for the next feeding.</p></article></main></body></html>"
+    markdown = Nokodown.to_markdown(html)
+
+    3.times { |index| markdown.should include("[Report #{index}](/reports/#{87 + index}.pdf)") }
+  end
+
+  it "keeps a post's files beside an account box between posts" do
+    user = "<div class='user-info'><a class='username' href='/u/wren'>Wren</a></div>"
+    report = "<div class='files'><div>Attachment</div><a href='/report.pdf'>Laboratory mixing log</a></div>"
+    ["", "<div class='attachment'>#{user}<ul><li><a href='/log.pdf'>Mixing log</a></li></ul></div>"].each do |card|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+             "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The starter doubled.</p>#{card}#{report}</article>" \
+             "<div class='member-controls'>#{user}<a href='/sign-up'>Register for member features</a> <a href='/pricing'>View the subscription plans</a></div>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>Leave room in the jar.</p></article></main></body></html>"
+
+      Nokodown.to_markdown(html).should include("[Laboratory mixing log](/report.pdf)")
+    end
+  end
+
+  it "keeps a post's files beside a member panel that names another member" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<div class='sources'><div class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></div><p>Attached records</p>" \
+           "<a href='/schedule.pdf'>Original feeding schedule</a> <a href='/temperature.pdf'>Daily temperature chart</a></div>" \
+           "<p>The starter doubled.</p><div class='files'><p>Attachment</p><a href='/report.pdf'>Laboratory mixing log</a></div></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar before mixing again.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("**Basil Cunningham**")
+    markdown.should include("[Laboratory mixing log](/report.pdf)")
+    markdown.should include("[Daily temperature chart](/temperature.pdf)")
+  end
+
+  it "keeps the files in groups around a group kept for its member panel's line" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><div id='wrap'><div id='outer'><div id='inner'><div class='user-info'>" \
+           "<a class='username' href='/u/contributor'>Basil Alexander Cunningham of West Lancashire</a></div><a href='/schedule.pdf'>PDF</a></div> " \
+           "<a href='/notes.pdf'>Log</a></div> <a href='/data.pdf'>CSV</a></div>" \
+           "<header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled in volume overnight after its second feeding on the kitchen counter.</p></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>A second feeding in a clean jar helped mine recover overnight too.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("**Basil Alexander Cunningham of West Lancashire**\n\n[PDF](/schedule.pdf)\n\n[Log](/notes.pdf)\n\n[CSV](/data.pdf)")
+  end
+
+  it "keeps a member panel's line held inside a group held after it" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><div id='group'><div class='supplier' id='credit0'><div class='user-info'><span class='username'>Basil Cunningham</span></div><p></p></div>" \
+           "<div class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></div></div>" \
+           "<div class='reviewer' id='other'><div class='message-user'><span class='username'>Mira Rivers</span></div><p></p></div></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("**Basil Cunningham**\n\n**Aster Marshall**\n\n**Mira Rivers**")
+  end
+
+  it "prunes like a page when cleaning keeps little more than the panels' lines" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><div id='group'><div class='contributor' id='credit0'><div class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></div>" \
+           "<div><p>Measurements</p><a href='/raw.pdf'>Mixing log A</a></div></div>" \
+           "<div class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></div></div>" \
+           "<footer><p>Original laboratory records.</p><a href='/mix.pdf'>Mixing log</a></footer>" \
+           "<aside><p>Note A. The mixer was weighed before fermentation and the total was entered in the register. </p></aside>" \
+           "<aside><p>Note B. The water was weighed before fermentation and the total was entered in the register. </p></aside></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("(https://example.com/raw.pdf)", "(https://example.com/mix.pdf)", "Note A.", "Note B.", "**Basil Cunningham**")
+  end
+
+  it "prunes like a page when what is kept is only a container held for its panels" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><div class='contributors'><div class='contributor'><div class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></div>" \
+           "<div><span>Measurements for both test jars</span> <a href='/raw.pdf'>Mixing log A</a></div></div>" \
+           "<div class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></div></div>" \
+           "<footer><p>Original laboratory records.</p><a href='/mix.pdf'>Mixing log</a></footer>" \
+           "<aside><p>Note A. The starter was weighed at noon and entered into the batch record. We kept a copy.</p></aside>" \
+           "<aside><p>Note B. The water was weighed at noon and recorded alongside the flour.</p></aside></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("(https://example.com/raw.pdf)", "(https://example.com/mix.pdf)", "Note A.", "Note B.")
+    markdown.should_not include("nokodown")
+  end
+
+  it "keeps a file beside member panels on the lighter pass" do
+    credit = lambda do |id, member, name, file|
+      "<div class='contributor' id='credit#{id}'><div class='user-info'><a class='username' href='/members/#{member}'>#{name}</a></div>" \
+        "<p>Original records</p><a href='/#{file}.pdf'>Mixing log #{file[-1].upcase}</a></div>"
+    end
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><ul id='group'><li>#{credit.call(0, 48, 'Basil Cunningham', 'trial-a')}" \
+           "<div class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></div></li></ul>" \
+           "#{credit.call(2, 50, 'Lark Bronson', 'trial-b')}#{credit.call(3, 51, 'Cori Meyer', 'trial-c')}</article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("(https://example.com/trial-a.pdf)", "(https://example.com/trial-b.pdf)", "(https://example.com/trial-c.pdf)")
+  end
+
+  it "keeps a box of files that is most of a post without the lines on the lighter pass" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><div><p>Files</p><a href='/evidence-0.pdf'>Laboratory mixing report</a> " \
+           "<a href='/evidence-1.pdf'>Fermentation observation</a> <a href='/evidence-2.pdf'>Temperature register</a> " \
+           "<a href='/evidence-3.pdf'>Ingredient weight report</a></div>" \
+           "<div class='user-info'><span class='username'>Basil Alexander Cunningham</span></div>" \
+           "<aside><p>The weighing procedure was recorded in the laboratory register before the batches were prepared.</p></aside></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("(https://example.com/evidence-0.pdf)", "(https://example.com/evidence-3.pdf)")
+  end
+
+  it "keeps a file in a paragraph beside two member panels" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><section class='attachments'><p><span class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></span> " \
+           "<span class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></span> <a href='/trial-a.pdf'>Mixing log A</a></p></section></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    Nokodown.to_markdown(html, url: "https://example.com/t").should include("[Mixing log A](https://example.com/trial-a.pdf)")
+  end
+
+  it "keeps a file in a paragraph beside two member panels on a pruned page" do
+    files = (0..2).map { |index| "<div class='files'><p>Supporting file</p><a href='/log-#{index}.pdf'>#{'Laboratory mixing results ' * 3}</a></div>" }.join
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><section class='attachments'><p><span class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></span> " \
+           "<span class='user-info'><a class='username' href='/members/49'>Aster Marshall</a></span> <a href='/trial-a.pdf'>Mixing log A</a></p></section>#{files}</article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    Nokodown.to_markdown(html).should include("[Mixing log A](/trial-a.pdf)")
+  end
+
+  it "keeps a paragraph of files beside an unlinked member panel" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><section class='attachments'><p>Files</p><p><span class='user-info'><span class='username'>Basil Cunningham</span></span> " \
+           "<a href='/report.pdf'>Report</a> <a href='/methods.pdf'>Methods</a> <a href='/records.pdf'>Records</a></p></section></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("Basil Cunningham")
+    markdown.should include("[Records](https://example.com/records.pdf)")
+  end
+
+  it "keeps two boxes of files when one credits a member" do
+    box = lambda do |kind, label, credit|
+      links = ["Batch reference report", "Fermentation observation", "Temperature register"].each_with_index.map do |name, index|
+        "<a href='/#{kind}-#{index}.pdf'>#{name}</a>"
+      end
+      "<div class='#{kind}-files'><p>#{label}</p>#{credit}#{links.join(' ')}</div>"
+    end
+    credit = "<div class='user-info'><span class='username'>Basil Cunningham</span></div>"
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p>#{box.call('first', 'Primary files', credit)}#{box.call('second', 'Follow-up files', '')}</article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("[Temperature register](https://example.com/first-2.pdf)")
+    markdown.should include("[Temperature register](https://example.com/second-2.pdf)")
+  end
+
+  it "keeps a post's footer and notes beside a short aside that credits a member" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><aside><p>The total weight of the bowl and the starter was entered in the kitchen register. " \
+           "I took another reading the following morning. Recorded by <span class='user-info'><a class='username' href='/members/48'>" \
+           "Basil Alexander Cunningham of West Lancashire</a></span> <a href='/weights.pdf'>Weighing sheet</a></p></aside>" \
+           "<footer><p>Full records</p><a href='/oven.pdf'>Baking schedule</a></footer><aside><p>The mixture tripled in volume while it rested " \
+           "on the kitchen counter. We wrote down the time and returned the bowl to the bench.</p></aside></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/t")
+    markdown.should include("[Baking schedule](https://example.com/oven.pdf)")
+    markdown.should include("The mixture tripled in volume")
+  end
+
+  it "keeps a box of files and a post's report and notes when falling back" do
+    page = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled.</p><section class='attachments'><p><span class='user-info'><span class='username'>Basil Cunningham</span></span> " \
+           "<a href='/record-0.pdf'>Mixing log</a> <a href='/record-1.pdf'>Proofing notes</a> <a href='/record-2.pdf'>Temperature chart</a></p></section>" \
+           "<footer><a href='/lab.pdf'>Original laboratory report</a></footer>" \
+           "<aside><p>The second trial was conducted before noon on Friday after the original fermentation had slowed.</p></aside>" \
+           "<aside><p>Water and flour weighed separately on the laboratory scale before the mixture was recorded.</p></aside></article>" \
+           "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+    reduced = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+              "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+              "<p>The starter doubled.</p><p><span class='user-info'><span class='username'>Basil</span></span> " \
+              "<a href='/sample-a.pdf'>Sample A</a> <a href='/sample-b.pdf'>Sample B</a></p></article>" \
+              "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+              "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(page, url: "https://example.com/t")
+    markdown.should include("[Temperature chart](https://example.com/record-2.pdf)")
+    markdown.should include("[Original laboratory report](https://example.com/lab.pdf)")
+    markdown.should include("Water and flour weighed separately")
+    Nokodown.to_markdown(reduced, url: "https://example.com/t").should include("**Basil**\n\n[Sample A](https://example.com/sample-a.pdf)")
+  end
+
+  it "keeps an aside with a member's credit that one reading kept" do
+    aside = lambda do |note, body|
+      "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+        "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+        "<p>#{body}</p><aside><p>We measured the mixture and logged the results. The reference temperature and humidity are in the notebook. #{note} " \
+        "Logged by <span class='user-info'><a class='username' href='/members/48'>Basil Alexander Cunningham of West Lancashire</a></span> " \
+        "<a href='/weighing.pdf'>Weighing sheet</a></p></aside></article>" \
+        "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+        "<p>Leave room in the jar so the mixture can expand. Clean the rim and write down the temperature.</p></article></main></body></html>"
+    end
+    short = aside.call("We will check the jar again tomorrow at noon.", "The starter doubled after its second feeding and held steady.")
+    long = aside.call("The next check is tomorrow after the second feeding. I left the jar on the counter.",
+                      "The starter doubled in volume after the second feeding and then held steady on the counter. I used the same flour " \
+                      "and a clean jar for both feedings. I kept the kitchen window closed all night while the mixture rested.")
+
+    [short, long].each do |html|
+      Nokodown.to_markdown(html, url: "https://example.com/t").should include("[Weighing sheet](https://example.com/weighing.pdf)")
+    end
+  end
+
+  it "keeps a post's files that outweigh the rest without the lines" do
+    links = (0..3).map { |index| "<a href='/schedule#{index}.pdf'>#{['Rye starter protocol', 'Feeding timetable', 'Fermentation diary', 'Rye starter protocol'][index]} #{index}</a>" }
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><div class='user-info'><a class='username' href='/u/contributor'>Basil Alexander Cunningham of West Lancashire</a></div>" \
+           "<header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled. </p><div class='files'><div>#{links.join(' ')}</div></div></article>" \
+           "<article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("[Rye starter protocol 0](/schedule0.pdf) [Feeding timetable 1](/schedule1.pdf)")
+  end
+
+  it "keeps a post's files whatever the panels beside them say" do
+    message = lambda do |inside|
+      "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>#{inside}</article>"
+    end
+    fern = "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Leave room in the jar.</p></article>"
+    files = "<div class='files'><p>Attachment</p><a href='/report.pdf'>Laboratory mixing log</a></div>"
+    sources = lambda do |name, extra = ""|
+      "<div class='sources'><div class='user-info'><a class='username' href='/members/48'>#{name}</a>#{extra}</div><p>Attached records</p>" \
+        "<a href='/schedule.pdf'>Original feeding schedule</a> <a href='/temperature.pdf'>Daily temperature chart</a></div>"
+    end
+    three = "<div class='sources'><div class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></div>" \
+            "<a href='/first.pdf'>First trial data</a> <a href='/water.pdf'>Water measurements</a> <a href='/oven.pdf'>Oven temperature</a></div>"
+    quoted = "<section role='blockquote'><div class='member-controls'><div class='user-info'><a class='username' href='/m/cedar'>Wren</a></div>" \
+             "<a href='/archive/prior-schedule'>See the past feeding schedule</a> <a href='/archive/temperature'>See the overnight temperature</a></div></section>"
+    [
+      [message.call("#{sources.call('Basil Cunningham', ' <span>Referred by Wren</span>')}<p>The starter doubled.</p>#{files}"),
+       ["[Laboratory mixing log](/report.pdf)", "[Daily temperature chart](/temperature.pdf)"]],
+      [message.call("<p>The starter doubled.</p>#{files}#{three}"), ["[Oven temperature](/oven.pdf)"]],
+      [message.call("<section class='message-content'><p>The starter doubled.</p>#{files}#{quoted}</section>"),
+       ["[Laboratory mixing log](/report.pdf)", "[See the overnight temperature](/archive/temperature)"]],
+      ["<div class='row'>#{sources.call('Wren')}#{message.call("<p>The starter doubled.</p>#{files}")}</div>",
+       ["[Laboratory mixing log](/report.pdf)"]]
+    ].each do |post, links|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main>#{post}#{fern}</main></body></html>"
+
+      markdown = Nokodown.to_markdown(html)
+      links.each { |link| markdown.should include(link) }
+    end
+  end
+
+  it "keeps the links beside the poster's member panel lower in the post" do
+    ["", " aria-describedby='owner'"].each do |described|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+             "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The starter doubled.</p><div class='files'><p>Attachment</p><a href='/report.pdf'>Laboratory mixing log</a></div>" \
+             "<div class='sources'#{described}><div class='user-info' id='owner'><a class='username' href='/u/wren'>Wren</a></div>" \
+             "<a href='/first.pdf'>First trial data</a> <a href='/water.pdf'>Water measurements</a> <a href='/oven.pdf'>Oven temperature</a></div></article>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>Leave room in the jar.</p></article></main></body></html>"
+
+      Nokodown.to_markdown(html).should include("[Oven temperature](/oven.pdf)")
+    end
+  end
+
+  it "keeps the member cards below a post's first paragraph" do
+    %w[Aster Wren].each do |first|
+      cards = [[first, "Lab safety officer", "Safety review"], ["Moss", "Instrumentation engineer", "Instrument calibration"],
+               ["Lark", "Sample custodian", "Sample manifest"]].each_with_index.map do |(name, role, report), index|
+        "<div class='user-info'><a class='username' href='/members/#{87 + index}'>#{name}</a> " \
+          "<span>#{role} · <a href='/reports/#{87 + index}.pdf'>#{report}</a></span></div>"
+      end
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+             "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The starter doubled in volume overnight.</p><h3>Contributors</h3>#{cards.join}</article>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>Leave some room in the jar for the next feeding.</p></article></main></body></html>"
+
+      markdown = Nokodown.to_markdown(html)
+      markdown.should include("Lab safety officer · [Safety review](/reports/87.pdf)")
+      markdown.should include("Sample custodian · [Sample manifest](/reports/89.pdf)")
+    end
+  end
+
+  it "keeps a member card above a post that names the poster in its role" do
+    [["Aster", "Wren’s lab safety officer", "", "div"], ["Wren", "Lab safety officer", "", "div"], ["Wren", "Lab safety officer", " featured", "div"],
+     ["Wren", "Lab safety officer", "", "section"], ["Wren", "Lab safety officer", "", "li"], ["Wren", "Lab safety officer", "", "slot"]].each do |first, role, extra, tag|
+      cards = [[first, role, "Safety review"], ["Moss", "Instrumentation engineer", "Instrument calibration"],
+               ["Lark", "Sample custodian", "Sample manifest"], ["Juniper", "Records custodian", "Batch journal"]].each_with_index.map do |(name, title, report), index|
+        name_tag = index.zero? && %w[div section].include?(tag) ? tag : "div"
+        card = "<#{name_tag} class='user-info#{extra if index.zero?}'><a class='username' href='/members/#{87 + index}'>#{name}</a> <span>#{title} · <a href='/reports/#{87 + index}.pdf'>#{report}</a></span></#{name_tag}>"
+        next "<section class='contributor-slot'>#{card}</section>" if tag == "slot" && index.zero?
+
+        tag == "li" ? "<li>#{card}</li>" : card
+      end
+      rows = [["Wren", question], ["Fern", answer], ["Moss", answer]].map do |name, body|
+        "<article class='message'><header><a class='username' href='/u/#{name}'>#{name}</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{body}</p></article>"
+      end
+      list = tag == "li" ? "<ul>#{cards.join}</ul>" : cards.join
+      contributors = "<section class='contributors'><h3>Contributors</h3>#{list}</section>"
+      markdown = thread(["<div class='reply-row'>#{contributors}#{rows[0]}</div>", *rows.drop(1).map { |row| "<div class='reply-row'>#{row}</div>" }])
+
+      markdown.should include("**Wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("#{'- ' if tag == 'li'}[#{first}](https://example.com/members/87) #{role} · [Safety review](https://example.com/reports/87.pdf)")
+    end
+  end
+
+  it "keeps a post's files beside a quoted member panel" do
+    sources = [
+      "<div class='user-info'><a class='username' href='/u/wren'>Wren</a></div>",
+      "<div class='user-info'><a class='username' href='/members/48'>Basil Cunningham</a></div><p>Reference</p>"
+    ]
+    sources.each do |source|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+             "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The starter doubled.</p><div class='files'><p>Attachment</p><a href='/report.pdf'>Laboratory mixing log</a></div></article>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>Leave room in the jar.</p><blockquote><div class='sources'>#{source}" \
+             "<a href='/schedule.pdf'>Original feeding schedule</a> <a href='/temperature.pdf'>Daily temperature chart</a></div></blockquote>" \
+             "</article></main></body></html>"
+
+      Nokodown.to_markdown(html).should include("[Laboratory mixing log](/report.pdf)")
     end
   end
 
@@ -429,6 +882,51 @@ RSpec.describe Nokodown::PostAttribution do
       markdown = url ? Nokodown.to_markdown(html, url: url) : Nokodown.to_markdown(html)
 
       markdown.should include("Guest contributor\n\n**Wren**\n\n**Fern** · May 5, 2024")
+    end
+  end
+
+  it "keeps the member panel's line that names another member of the same name" do
+    [
+      ["<div class='user-info'><span class='username' data-user-id='41'>Wren</span><a href='/members/41'>41</a></div>",
+       "<span class='username' data-user-id='90'>Wren</span>"],
+      ["<div class='user-info' id='uploader'><span class='username'>Wren</span></div>" \
+       "<div class='postbody'><h3 aria-describedby='uploader'><a href='/report.pdf'>Uploaded by the member at left</a></h3></div>",
+       "<a class='username' href='/members/wren'>Wren</a>"],
+      ["<div class='user-info'>Contributed by <span class='username'>Wren</span><a rel='author' href='/members/92'>View profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'><span class='username'>Wren</span><a href='/members/41' aria-label='View account 41'>✦</a></div>",
+       "<a class='username' href='/members/90'>Wren</a>"],
+      ["<div class='user-info'><span class='username'><a href='/members/41'>404</a></span></div>",
+       "<a class='username' href='/members/90'>404</a>"],
+      ["<div class='user-info'>Contributed by <span class='username' data-user-id='92'>Wren</span> · " \
+       "Referred by <a href='/members/72' data-user-id='72'>@Wren</a></div>",
+       "<span class='username' data-user-id='72'>Wren</span>"],
+      ["<div class='user-info' data-user-id='92'>Contributed by <span class='username'>Wren</span> · " \
+       "Referred by <a href='/members/72' data-user-id='72'>@Wren</a></div>",
+       "<span class='username' data-user-id='72'>Wren</span>"],
+      ["<div class='user-info'>Contributed by <span class='username'>Wren</span><a rel='AUTHOR' href='/members/92'>Biographie</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'><span class='contact-panel'><a class='username' href='/members/41'>Wren</a></span></div>",
+       "<a class='username' href='/members/90'>Wren</a>"],
+      ["<div class='user-info'><span class='username'>Wren</span><a href='/members/41'>Profile/Account</a></div>",
+       "<a class='username' href='/members/90'>Wren</a>"],
+      ["<div class='user-info'><span class='username'>Wren</span><a href='/teams/blue/Profile/Account'>Profile/Account</a></div>",
+       "<a class='username' href='/members/90'>Wren</a>"],
+      ["<div class='user-info'>Contributed by <span class='username'>Wren</span><span class='contact-details'><a rel='author' href='/members/92'>View profile</a></span></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Contributed by <span class='username'>Wren</span><a rel='author' href='mailto:wren@workshop.example'>Write</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='/members/92'>View profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"]
+    ].each do |panel, header|
+      markdown = thread([
+        "<article class='message'>#{panel}<header>#{header} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p></article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      name = header[/>([^<]+)</, 1]
+      markdown.scan(/\*\*#{name}\*\*/).size.should == 2
+      markdown.should include("**#{name}** · May 3, 2024\n\n#{question}")
     end
   end
 
@@ -575,6 +1073,17 @@ RSpec.describe Nokodown::PostAttribution do
     markdown.should include("## Is it ruined?\n\n**wren** · May 3, 2024\n\n#{question}")
     markdown.should include("## Feed it twice at room temperature for two days\n\n**basil** · May 3, 2024\n\n#{answer}")
     markdown.should_not include("/u/")
+  end
+
+  it "keeps a heading quoted in the header when the header goes" do
+    markdown = thread([
+      "<article class='message'><header><div role='blockquote'><h3><a href='/posts/14'>Original calibration failed</a></h3></div>" \
+      "<a class='username' href='/u/wren'>wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p></article>",
+      "<article class='message'><header><a class='username' href='/u/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header><p>#{answer}</p></article>"
+    ])
+
+    markdown.should include("[Original calibration failed](https://example.com/posts/14)")
+    markdown.should include("**wren** · May 3, 2024\n\n#{question}")
   end
 
   it "writes a line for an opening post outside the list of replies" do

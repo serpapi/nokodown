@@ -19,6 +19,9 @@ module Nokodown
     MEMBER_DATE_CLASS = /join|regist|last-?(?:seen|active|visit)|local-?time/.freeze
     BY = /(?:by|von|par|por)\s+/i.freeze
     LETTER = /\p{L}/.freeze
+    PROFILE = /\b(?:profile|account)\b/i.freeze
+    CONTACT = /contact/i.freeze
+    ADDRESS = %r{\S*(?:://|www\.)\S*|(?<!\S)\.{0,2}/\S*|\S*\.[a-z]{2,}/\S*}i.freeze
     MAX_NAME = 60
     MAX_DATE = 50
     # A post's title and by-line come first, within this many characters.
@@ -36,6 +39,7 @@ module Nokodown
         line = line(panel.document, name, date(panel, name))
         panel.add_previous_sibling(line)
         repeats(line, panel, name, source) if panel[PostAttribution::PANEL]
+        line[PostAttribution::OWN] = PostAttribution::OWN_LINE if panel.key?(PostAttribution::OWN)
       end
       panel.remove
     end
@@ -48,16 +52,58 @@ module Nokodown
     end
 
     def profile_href(panel, name, source)
-      links = panel.css("a[href]").to_a
-      return if links.empty?
+      link = link_around(source, panel) || source.css("a[href]").find { |inner| Dom.text(inner).casecmp?(name) }
+      links = panel.css("a[href]").reject { |candidate| contact?(candidate, panel) && !author_rel?(candidate) }
+      return link && link["href"] if links.empty?
 
-      link = link_around(source, panel)
-      return false if link.nil? && links.any? { |candidate| !Dom.text(candidate).empty? }
+      named = links.select do |candidate|
+        Dom.text(candidate).casecmp?(name) && name.match?(LETTER) && !address_link?(candidate)
+      end.map { |candidate| candidate["href"] }
+      return false if link.nil? && !named.empty?
 
-      named = links.select { |candidate| Dom.text(candidate).casecmp?(name) }.map { |candidate| candidate["href"] }
-      hrefs = link ? [link["href"]] : links.map { |candidate| candidate["href"] }
+      hrefs = link ? [link["href"]] : links.select { |candidate| avatar_link?(candidate) || profile_link?(candidate) }.map { |candidate| candidate["href"] }
       hrefs = (hrefs + named).uniq
+      return if hrefs.empty?
+
       hrefs.size == 1 ? hrefs.first : false
+    end
+
+    def avatar_link?(link)
+      Dom.text(link).empty? && !link["href"].to_s.strip.match?(/\A(?:#|javascript:)/i)
+    end
+
+    def contact?(link, panel)
+      key = Dom.key(panel)
+      node = link.parent
+      while node&.element? && Dom.key(node) != key
+        return true if Dom.signature(node).match?(CONTACT)
+
+        node = node.parent
+      end
+      false
+    end
+
+    def profile_link?(link)
+      return author_rel?(link) if link["href"].to_s.strip.downcase.start_with?("mailto:")
+
+      text = address_link?(link) ? "" : Dom.text(link)
+      words = "#{text} #{link['aria-label']} #{link['title']}".gsub(ADDRESS, "")
+      author_rel?(link) || words.match?(PROFILE)
+    end
+
+    def address_link?(link)
+      return false unless link["class"].to_s.split.any? { |name| name.start_with?("postlink") }
+
+      text = Dom.text(link)
+      href = link["href"].to_s.strip
+      return false if text.empty?
+
+      head, tail = text.split(" ... ", 2)
+      tail ? href.start_with?(head) && href.end_with?(tail) : href.end_with?(text)
+    end
+
+    def author_rel?(link)
+      link["rel"].to_s.downcase.split.include?("author")
     end
 
     def linked?(panel)
@@ -88,7 +134,13 @@ module Nokodown
       holders = panel.css(HOLDERS).select { |node| name_holder?(node) }
       # A holder around another ("avatar-username" around "username") can
       # hold the name twice, as responsive copies.
-      holders.reject! { |holder| holder.css(HOLDERS).any? { |node| name_holder?(node) } }
+      outer = Set.new
+      key = Dom.key(panel)
+      holders.each do |holder|
+        node = holder.parent
+        node = node.parent while node&.element? && Dom.key(node) != key && outer.add?(Dom.key(node))
+      end
+      holders.reject! { |holder| outer.include?(Dom.key(holder)) }
       holders.each do |holder|
         source = first_link(holder) || holder
         text = name_text(source)

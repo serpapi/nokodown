@@ -20,9 +20,6 @@ module Nokodown
     # letter folds to these, so it answers as downcasing first would.
     BUTTON_WORD = /btn|button|cta/i.freeze
     LINK_STYLED_BUTTON = /\A(?:btn|button)-link\z/.freeze
-    PANEL_LINE = "descendant::*[@#{PostAttribution::REPEAT}][1]"
-    OTHER_BREAKER = "descendant::*[#{Dom::PARAGRAPH_BREAKERS.map { |name| "self::#{name}" }.join(' or ')}]" \
-                    "[not(@#{PostAttribution::REPEAT})][1]"
     # XPath finds a list of tags faster than CSS.
     CALL_TO_ACTION_HOLDERS = ".//a|.//span|.//div|.//p"
     # Tables not inside another table. Listing what is under every table
@@ -31,6 +28,9 @@ module Nokodown
     CARD_KEYS = 8
     CardLinks = Struct.new(:links, :keys, :read)
     CALL_TO_ACTION_PARTS = "img, picture, h1, h2, h3, h4, h5, h6, table, ul, ol, p"
+    HELD = "data-nokodown-held"
+    SPARED = "data-nokodown-spared"
+    LEFT_OUT = "[#{PostAttribution::OWN}], [#{HELD}], [#{SPARED}]"
     # Inside these a button is a title, a term or a footnote marker.
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
     MIN_INDEX_LENGTH = 80
@@ -43,13 +43,17 @@ module Nokodown
       @conditional_seen = 0
       @conditional_kept = 0
       @conditional_removed_links = 0
+      @lines = {}
+      @aside = {}
+      @held = {}
     end
 
     def call
       @nodes.each do |root|
-        @mode == :article ? prune_article(root) : remove_link_clusters(root)
+        @mode == :article ? prune_article(root) : prune_page(root)
         remove_boilerplate_text(root)
         remove_calls_to_action(root)
+        release(taken(@lines), root)
       end
       self
     end
@@ -65,12 +69,124 @@ module Nokodown
       removed.zero? ? 0.0 : @conditional_removed_links.fdiv(removed)
     end
 
+    def self.length_without_own(nodes)
+      pruner = new(nodes, :article)
+      nodes.sum { |node| pruner.length_without_own(node) }
+    end
+
+    def self.length_at_least(nodes)
+      nodes.sum do |root|
+        own = root.css(LEFT_OUT).sum { |node| Dom.text(node).length + 2 }
+        Dom.text(root).length - own
+      end
+    end
+
+    def length_without_own(root)
+      without_own(root) { Dom.text(root).length }
+    end
+
     private
 
+    def without_own(root)
+      own = {}
+      root.css(LEFT_OUT).each { |node| hold(own, node) if below?(node, root) }
+      yield
+    ensure
+      release(taken(own), root)
+    end
+
+    def with_lines(node)
+      shown = []
+      unless @lines.empty?
+        node.xpath("descendant::comment()").each do |place|
+          line = @lines.fetch(Dom.key(place.parent), []).find { |_, held| held == place }
+          next unless line
+
+          place.add_previous_sibling(line.first)
+          shown << line.first
+        end
+      end
+      yield
+    ensure
+      shown&.each(&:unlink)
+    end
+
+    def remove_or_spare(node, base_removes)
+      base_removes ? remove(node) : node[SPARED] = ""
+    end
+
+    def set_aside(root, *values)
+      selector = values.map { |value| "[#{PostAttribution::OWN}='#{value}']" }.join(", ")
+      root.css(selector).each_with_object({}) do |node, aside|
+        hold(aside, node) if below?(node, root)
+      end
+    end
+
+    def removed_without_own(root, *values)
+      own = set_aside(root, *values)
+      return if own.empty? && @lines.empty?
+
+      gone = {}
+      removed = []
+      yield(lambda do |node|
+        next if Dom.in_code?(node)
+
+        removed << node
+        hold(gone, node) if below?(node, root)
+      end)
+      removed.group_by { |node| Dom.key(node) }
+    ensure
+      release(taken(gone), root) if gone
+      release(taken(own), root) if own
+    end
+
+    def among?(removed, node)
+      [node, *node.ancestors].any? { |held| held.element? && removed.fetch(Dom.key(held), []).include?(held) }
+    end
+
+    def taken(store)
+      held = store.values.flatten(1).sort_by { |_, _, seq| seq }
+      store.clear
+      held
+    end
+
+    def release(held, root)
+      held.reverse_each do |node, place, _|
+        place.add_previous_sibling(node) if below?(place, root)
+        place.unlink
+      end
+    end
+
+    def aside_in(node)
+      return [] if @lines.empty? && @aside.empty? && @held.empty?
+
+      node.xpath("descendant::comment()").to_a.filter_map do |place|
+        key = Dom.key(place.parent)
+        [@lines, @aside, @held].flat_map { |store| store.fetch(key, []) }.find { |_, held| held == place }
+      end
+    end
+
+    def hold(store, node)
+      place = node.document.create_comment("")
+      node.add_previous_sibling(place)
+      @seq = (@seq || 0) + 1
+      (store[Dom.key(node.parent)] ||= []) << [node, place, @seq]
+      node.unlink
+    end
+
+    def below?(node, root)
+      key = Dom.key(root)
+      node = node.parent
+      node = node.parent while node&.element? && Dom.key(node) != key
+      !node.nil? && node.element?
+    end
+
     def prune_article(root)
-      content_length = Dom.text(root).length
+      content_length = length_without_own(root)
+      @raw_length = Dom.text(root).length
       remove_secondary(root, content_length)
       remove_bylines(root)
+      @lines = set_aside(root, PostAttribution::OWN_LINE) if @conditional
       remove_article_furniture(root, content_length)
       remove_related_links(root)
       remove_stray_lines(root)
@@ -78,15 +194,32 @@ module Nokodown
       root.css("h1, h2").each { |heading| remove(heading) if Scorer.cleaning_weight(heading).negative? }
     end
 
+    def prune_page(root)
+      remove_link_clusters(root)
+    end
+
     # Boxes of links to other stories placed inside the body: "READ MORE:
     # <link>", a "More:" label over a list of headlines, a paragraph of links.
     def remove_related_links(root)
+      removed = removed_without_own(root, PostAttribution::OWN_PANEL) { |gone| related_links(root, gone) }
+      return related_links(root, method(:remove)) unless removed
+      return if removed.empty?
+
+      with_lines(root) { related_links(root, ->(node) { remove(node) if among?(removed, node) }) }
+      spare(removed, root)
+    end
+
+    def spare(removed, root)
+      removed.each_value { |nodes| nodes.each { |node| node[SPARED] = "" if below?(node, root) } }
+    end
+
+    def related_links(root, act)
       root.css("p, li, h2, h3, h4, h5, h6, strong, b").to_a.each do |node|
         text = Dom.text(node)
         if related_label?(text)
-          remove_with_link_box(node)
+          with_link_box(node).each { |box| act.call(box) }
         elsif related_box?(node, text)
-          remove(node)
+          act.call(node)
         end
       end
     end
@@ -98,13 +231,12 @@ module Nokodown
 
     # The label may sit in a wrapper of its own (Wikipedia's div.mw-heading),
     # so the box of links follows the wrapper.
-    def remove_with_link_box(label)
+    def with_link_box(label)
       text = Dom.text(label)
       holder = label
       holder = holder.parent while holder.next_element.nil? && holder.parent&.element? && Dom.text(holder.parent) == text
       following = holder.next_element
-      remove(following) if following && link_density(following) >= 0.6
-      remove(holder)
+      following && link_density(following) >= 0.6 ? [following, holder] : [holder]
     end
 
     # "READ MORE: <headline>", or a paragraph made of several headlines. A
@@ -150,9 +282,11 @@ module Nokodown
     # Readability drops footers, asides and share widgets inside the article;
     # asides holding real prose (side notes) stay.
     def remove_article_furniture(root, content_length)
-      root.css("footer").each { |node| remove(node) if Dom.text(node).length <= content_length * 0.5 }
+      root.css("footer").each do |node|
+        furniture(node, content_length) { |total| Dom.text(node).length <= total * 0.5 }
+      end
       root.css("aside").each do |node|
-        remove(node) if Dom.text(node).length < 200 || ContainerCheck.new(node, content_length, Set.new).remove?
+        furniture(node, content_length) { |total| Dom.text(node).length < 200 || ContainerCheck.new(node, total, Set.new).remove? }
       end
       Dom.elements(root).each do |node|
         next unless node.key?("class") || node.key?("id")
@@ -161,16 +295,30 @@ module Nokodown
       end
     end
 
-    # Turned off, it still drops unlabeled navigation, as page pruning does.
-    def clean_conditionally(root, content_length)
-      return remove_link_clusters(root) unless @conditional
+    def furniture(node, content_length)
+      unowned = without_own(node) { yield(content_length) }
+      owned = with_lines(node) { yield(@raw_length) }
+      if unowned && owned
+        remove(node)
+      elsif unowned
+        node[SPARED] = ""
+      end
+    end
 
+    def clean_conditionally(root, content_length)
+      unless @conditional
+        return remove_link_clusters(root)
+      end
+
+      @aside = set_aside(root, PostAttribution::OWN_PANEL)
       text_before = Dom.text(root).length
       links_before = link_text_length(root)
       remove_suspicious_containers(root, content_length)
       @conditional_seen += text_before
       @conditional_kept += Dom.text(root).length
       @conditional_removed_links += links_before - link_text_length(root)
+      release(taken(@held), root)
+      release(taken(@aside), root)
     end
 
     # Innermost containers first, so an outer one is judged on what is left.
@@ -180,16 +328,34 @@ module Nokodown
       ["form, fieldset", "table", "ul", "div"].each do |selector|
         root.css(selector).to_a.reverse_each do |node|
           next if paragraph_keys.include?(Dom.key(node)) || !ContainerCheck.new(node, content_length, paragraph_keys, memo).remove?
-          next if panel_paragraph?(node)
 
           ContainerCheck.forget(memo, node)
-          remove(node)
+          if Dom.in_code?(node)
+            next
+          elsif kept_with_panels?(node, content_length, paragraph_keys)
+            node[HELD] = ""
+            hold(@held, node)
+          else
+            remove(node)
+          end
         end
       end
     end
 
-    def panel_paragraph?(node)
-      node.name == "div" && !node.at_xpath(PANEL_LINE).nil? && node.at_xpath(OTHER_BREAKER).nil?
+    def kept_with_panels?(node, content_length, paragraph_keys)
+      shown = []
+      loop do
+        aside = aside_in(node).reject { |_, place| shown.any? { |_, seen| seen == place } }
+        break if aside.empty?
+
+        aside.each { |panel, place| place.add_previous_sibling(panel) }
+        shown.concat(aside)
+      end
+      return false if shown.empty?
+
+      !ContainerCheck.new(node, content_length, paragraph_keys, { root: node }).remove?
+    ensure
+      shown&.reverse_each { |panel, _| panel.unlink }
     end
 
     # A forum's thread is content.
@@ -223,12 +389,22 @@ module Nokodown
     # Navigation that survived as unlabeled markup: several links, almost no
     # other text, and no link long enough to be a headline.
     def remove_link_clusters(root)
+      own = [PostAttribution::OWN_PANEL, PostAttribution::OWN_LINE]
+      removed = removed_without_own(root, *own) { |gone| link_clusters(root, gone) }
+      return link_clusters(root, method(:remove)) unless removed
+      return if removed.empty?
+
+      link_clusters(root, ->(node) { remove(node) if among?(removed, node) })
+      spare(removed, root)
+    end
+
+    def link_clusters(root, act)
       clusters = root.css(CLUSTER_CONTAINERS).select { |node| link_cluster?(node) && !in_data_table?(node) }
       # Removal can only start at one of these, so none means nothing to remove.
       return if clusters.empty? || clusters_dominate?(root, clusters)
 
       root.css(CLUSTER_CONTAINERS).reverse_each do |node|
-        remove(node) if link_cluster?(node) && !in_data_table?(node)
+        act.call(node) if link_cluster?(node) && !in_data_table?(node)
       end
     end
 
@@ -240,7 +416,7 @@ module Nokodown
         %w[header footer].include?(node.name) || Dom.ancestors_named(node, "header", "footer").any?
       end
       length = index.sum { |node| Dom.text(node).length }
-      length >= MIN_INDEX_LENGTH && length >= Dom.text(root).length * 0.5
+      length >= MIN_INDEX_LENGTH && length >= length_without_own(root) * 0.5
     end
 
     def outermost(nodes)
