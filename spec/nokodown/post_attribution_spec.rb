@@ -9046,4 +9046,74 @@ RSpec.describe Nokodown::PostAttribution do
       Nokodown.extract(html, url: url).markdown.strip.should eq(markdown.strip), url.to_s
     end
   end
+
+  it "keeps an uploader beside an archived permalink in a raw, child, REST, redirect or text-directive route" do
+    ["/archive/raw/31", "/archive/raw/31/57.txt", "/archive/raw/31?post_number=57&amp;revision=2", "/archive/n/report/31/children/57.json",
+     "/archive/wp-json/wp/v2/comments/57", "/archive/?rest_route=%2Fwp%2Fv2%2Fcomments%2F57", "/archive/wp-comments-post.php?replytocom=57",
+     "/archive/wp-admin/comment.php?action=editcomment&amp;c=57", "/archive/index.php?/d/31-report/57", "/archive/topic?id=2#:~:text=post%2057",
+     "/archive/topic?id=2#:~:text=post-3,post-57", "/archive/topic?id=2#:~:text=post-3&amp;text=post-57"].each do |href|
+      ["", "<a href='/current/pressure-report/#comment-57'>Comment</a>", "<a href='/current/viewtopic.php?p=3'>This local reply</a>"].each do |local|
+        html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+               "<div id='p3' class='card'><div class='card-body'><div class='row'><div class='postprofile' aria-label='Report uploader'><b itemprop='name'>Wren Baker</b></div>" \
+               "<div class='col postbody'><a class='username'>Wren Baker</a> <time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p>" \
+               "<span><a rel='bookmark' href='#{href}'>Original report #57</a> <a href='/members/92'>Uploader profile</a> #{local}</span></div>" \
+               "<div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></div></body></html>"
+        Nokodown.to_markdown(html, url: "https://example.com/current/viewtopic.php?t=25").should include("submitted by\n\n**Wren Baker**\n\n"), "#{href} #{local}"
+      end
+    end
+  end
+
+  it "reads a hidden cited image's account and labels as the cite's" do
+    image = "<img alt='Avatar of Wren Baker' src='/uploader.svg'"
+    cites = ["#{image} data-user-id='92' hidden>", "#{image} data-author-id='92' class='sr-only'>", "<span class='sr-only'>#{image} data-user-id='92'></span>",
+             "<picture class='visually-hidden'>#{image} data-author-id='92'></picture>"].map do |inner|
+      ["<span id='credit-name' hidden>Wren Baker</span>", "<span class='username' data-username='Icon'>Wren Baker</span><a rel='author' href='/people/icon'>Forum profile</a>",
+       "<cite><a rel='author' href='/people/icon' aria-labelledby='credit-name'>#{inner}</a></cite>",
+       "<span class='username' itemprop='author' data-author-id='72' data-username='PostingWren'>Wren Baker</span>"]
+    end
+    archive = "/archive/memberlist.php?mode=viewprofile&amp;u=92"
+    ["hidden", "aria-hidden='true'", "style='display:none'"].product(["title='Member profile'", "aria-describedby='credit-role'", "aria-description='Original uploader'",
+                                                                       "aria-labelledby='credit-name' aria-details='credit-role'"]).each do |hide, label|
+      cites << ["<span id='credit-role' hidden>Original uploader</span><span id='credit-name' hidden>Wren Baker</span>",
+                "<span class='username'>Wren Baker</span><a rel='author' href='#{archive}'>Forum profile</a>",
+                "<cite><a rel='author' href='#{archive}' aria-labelledby='credit-name'><span #{hide}><img src='/uploader.svg' alt='Wren Baker' #{label}></span></a></cite>",
+                "<span class='username' itemprop='author'>Wren Baker</span>"]
+    end
+    cites << ["", "<span class='username' data-username='Icon'>Wren Baker</span><a rel='author' href='/people/icon'>Forum profile</a>",
+              "<cite data-author-id='92'><a rel='author' href='/people/icon'>#{image}></a></cite>",
+              "<span class='username' itemprop='author' data-author-id='92' data-user-id='72'>Wren Baker</span>"]
+    cites << ["", "<span class='username' data-username='Icon'>Wren Baker</span><a rel='author' href='/people/icon'>Forum profile</a>",
+              "<cite data-author-id='92'><a rel='author' href='/people/icon'>#{image}></a></cite>",
+              "<a class='username' itemprop='author' href='/people/icon' data-author-id='72'>Wren Baker</a>"]
+    cites.each do |head, panel, cite, poster|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body>#{head}<p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div><div class='postprofile'>#{panel}</div><div class='col postbody'><span class='post-byline'>#{cite}#{poster}</span> <time>May 3, 2024</time>" \
+             "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/board/viewtopic.php?t=25").should include("submitted by\n\n**Wren Baker**\n\n"), cite
+    end
+  end
+
+  it "reads a vBulletin route string behind a plus, an encoded space or a NUL" do
+    ["?+routestring=member/92-wren", "?%20routestring=member/92-wren", "?routestring%00legacy=member/92-wren",
+     "?+routestring=member/92-wren&amp;action=profile&amp;u=72"].each do |query|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><p><a href='/pressure.pdf'>Pressure report</a> submitted by</p>" \
+             "<div class='post' id='p3'><div class='inner'><dl class='postprofile' id='profile3'><dt><span class='username'>Wren Baker</span>" \
+             "<a rel='author' href='/board/index.php#{query}'>Forum profile</a></dt></dl><div class='col postbody'><b class='username' data-member-id='72'>Wren Baker</b> " \
+             "<time>May 3, 2024</time><p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Last edited May 6, 2024</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/board/viewtopic.php?t=25").should include("submitted by\n\n**Wren Baker**\n\n"), query
+    end
+  end
+
+  it "keeps a signing date beside a posting date whose zone follows a break, a space or a settings link" do
+    zone = "Ħin ta’ ir-Reġjun Amministrattiv Speċjali ta’ Hong Kong tar-Repubblika tal-Poplu taċ-Ċina"
+    posted = "<p class='posted-on'>Posted <time datetime='2024-05-03'>May 3, 2024</time></p>"
+    ["<span>Posted <time datetime='2024-05-03'>May 3, 2024</time></span>&nbsp;<small class='timezone'>#{zone}</small>", "#{posted}<br> #{zone}",
+     "#{posted} #{zone} <a href='/preferences/timezone'>Change</a>", "#{posted}<a href='/preferences/timezone'>Time zone</a>: #{zone}"].each do |date|
+      html = "<!doctype html><html><head><meta name='generator' content='phpBB'></head><body><div class='post' id='p87'><div class='inner'><dl class='postprofile' id='profile87'>" \
+             "<dt><a href='/members/72'>Wren Baker</a></dt><dd class='profile-custom-field profile-date_signed'>Signed April 27, 2024</dd></dl>" \
+             "<div class='col postbody'><h3>Graph availability</h3><p class='author'><a class='username'>Wren Baker</a> <small>Joined <time datetime='2019-04-04'>April 4, 2019</time></small></p> " \
+             "<div class='post-date'>#{date}</div><p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time>Edited May 6</time></div></div></div></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/board/viewtopic.php?t=25").should include("**Wren Baker** · Signed April 27, 2024"), date
+    end
+  end
 end

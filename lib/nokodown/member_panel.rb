@@ -8,6 +8,8 @@ module Nokodown
   # post's date when the panel holds it ("answered Jan 4, 2024").
   module MemberPanel
     HOLDERS = "[itemprop], [class]"
+    SEMANTIC = %w[typeof about rel rev property itemscope].freeze
+    SEMANTIC_SELECTOR = SEMANTIC.map { |name| "[#{name}]" }.join(", ").freeze
     # "username", "username-coloured" (phpBB), "message-name" (XenForo),
     # "cAuthorPane_author" (Invision).
     NAME_CLASS = /user-?name|(?<![a-z])(?:name|author|poster)(?![\w-])/.freeze
@@ -105,18 +107,27 @@ module Nokodown
         outer = BLOCKS.include?(sibling.name) ? sibling : Dom.ancestors_named(sibling, *BLOCKS).first
         asides = 0
         pending = sibling.element_children.map { |node| [node, outer && Dom.key(outer)] }
+        followers = {}
         trailing = lambda do |node|
           parent = node.parent
           next false unless parent&.element? && path.include?(Dom.key(parent))
-          next false unless parent.children.none? { |child| child.text? && !child.content.strip.empty? }
 
-          before = node.previous_element
-          before = before.previous_element while before && !path.include?(Dom.key(before))
-          !before.nil?
+          after = followers[Dom.key(parent)] ||= begin
+            found = {}
+            if parent.children.none? { |child| child.text? && !Dom.squish(child.content).empty? }
+              seen = false
+              parent.element_children.each do |child|
+                found[Dom.key(child)] = true if seen
+                seen ||= path.include?(Dom.key(child))
+              end
+            end
+            found
+          end
+          after.key?(Dom.key(node))
         end
         loose_words = lambda do |node, inner|
           next 0 if holders.first.nil? || inner == holders.first
-          next 0 unless node.element_children.all? { |child| path.include?(Dom.key(child)) }
+          next 0 unless node.element_children.all? { |child| path.include?(Dom.key(child)) || !BLOCKS.include?(child.name) }
 
           node.children.sum { |child| child.text? ? Dom.squish(child.content).length : 0 }
         end
@@ -217,6 +228,8 @@ module Nokodown
     end
 
     def related?(node, panel)
+      return false unless semantic?(node, panel)
+
       text = Dom.text(node)
       items = node.css("*").select { |inner| Dom.text(inner) == text }
       inside = items.size
@@ -254,6 +267,19 @@ module Nokodown
         people << id if typed_person?(item)
       end
       ids.uniq.size > 1 || (people.size > 1 && people.include?(nil))
+    end
+
+    def semantic?(node, stop)
+      return true if node.at_css(SEMANTIC_SELECTOR)
+
+      stop_key = Dom.key(stop)
+      while node&.element?
+        return true if SEMANTIC.any? { |name| node.key?(name) }
+        break if Dom.key(node) == stop_key
+
+        node = node.parent
+      end
+      false
     end
 
     def subject(node, expanded = false)

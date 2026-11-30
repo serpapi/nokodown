@@ -624,11 +624,7 @@ module Nokodown
                 elsif mark.name == "a" && mark.element_children.empty? && Dom.text(mark).empty?
                   fragments ||= post.css("a[href*='#']").group_by { |link| unreserved(link["href"])[/#([^#]*)\z/, 1].to_s.sub(TEXT_DIRECTIVE, "") }
                   found = [mark["id"], mark["name"]].compact.uniq.flat_map { |name| fragments.fetch(name, []) }
-                  bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
-                    next unless link["rel"].to_s.downcase.split.include?("bookmark")
-
-                    carried_numbers(link).each { |found| (map[found] ||= []) << link }
-                  end
+                  bookmarked ||= bookmarks_by_number(post)
                   if found.empty?
                     by_post ||= post.css("a[href]").each_with_object({}) do |link, map|
                       post_numbers(link).each { |found| (map[found] ||= []) << link }
@@ -671,11 +667,7 @@ module Nokodown
         end
       end
       unless linked || number.empty?
-        bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
-          next unless link["rel"].to_s.downcase.split.include?("bookmark")
-
-          carried_numbers(link).each { |found| (map[found] ||= []) << link }
-        end
+        bookmarked ||= bookmarks_by_number(post)
         away = bookmarked.fetch(number.to_i, []).select { |link| foreign_board?(link["href"].to_s) || parent_script?(link["href"].to_s) }
         unless away.empty?
           strict ||= post.css("a[href]").each_with_object({}) do |link, map|
@@ -686,18 +678,15 @@ module Nokodown
         end
       end
       unless linked
-        bookmarked ||= post.css("a[href][rel]").each_with_object({}) do |link, map|
-          next unless link["rel"].to_s.downcase.split.include?("bookmark")
-
-          carried_numbers(link).each { |found| (map[found] ||= []) << link }
-        end
+        bookmarked ||= bookmarks_by_number(post)
         elsewhere = Hash.new { |memo, href| memo[href] = foreign_board?(href) || parent_script?(href) }
         local = {}
         linked = bookmarked.values.flatten.uniq.any? do |link|
           href = link["href"].to_s
           numbers = post_numbers(link, :php)
           numbers = post_numbers(link) if numbers.empty?
-          numbers = unreserved(href)[/:~:.*\z/m].to_s.scan(LOOSE_POST).flatten.map(&:to_i).uniq if numbers.empty?
+          numbers = directive_numbers(href).then { |found| found.size > 1 ? found - [number.to_i] : found } if numbers.empty?
+          numbers = carried_numbers(link) if numbers.empty?
           next false if numbers.empty? || numbers.include?(number.to_i) || !elsewhere[href]
 
           strict ||= post.css("a[href]").each_with_object({}) do |each, map|
@@ -713,6 +702,16 @@ module Nokodown
         end
       end
       linked
+    end
+
+    def bookmarks_by_number(post)
+      post.css("a[href][rel]").each_with_object({}) do |link, map|
+        next unless link["rel"].to_s.downcase.split.include?("bookmark")
+
+        numbers = carried_numbers(link)
+        numbers = directive_numbers(link["href"]) if numbers.empty?
+        numbers.each { |found| (map[found] ||= []) << link }
+      end
     end
 
     def parent_script?(href)
@@ -925,11 +924,11 @@ module Nokodown
       return !panel_account.nil? && MemberPanel.link_around(source, panel).nil? if href
       return false if account && panel_account
       return true if panel_account || MemberPanel.person_id(panel, source).is_a?(String)
-      return true if (account || marked?(author)) && MemberPanel.link_around(source, panel)
-      return true if (account || marked?(author)) && !MemberPanel.identity(panel.css("a[href]")).nil?
+      return false unless account || marked?(author)
+      return true if MemberPanel.link_around(source, panel) || !MemberPanel.identity(panel.css("a[href]")).nil?
       return true if account && other_number?(panel, account, named)
 
-      (account || marked?(author)) && !MemberPanel.prosilver_panel?(panel) && !MemberPanel.bootlike_panel?(panel)
+      !MemberPanel.prosilver_panel?(panel) && !MemberPanel.bootlike_panel?(panel)
     end
 
     def other_number?(panel, account, named)
@@ -1108,8 +1107,11 @@ module Nokodown
 
       params = Hash.new { |hash, key| hash[key] = [] }
       query = query.gsub(/%5b/i, "[").gsub(/%5d/i, "]")
-      query.scan(/(?:\A\?|[&;])(rest(?:[_. +]|%20)route|routestring|route|q)((?:\[[^\]=&;]*\])*)(?:=([^&;]*))?(?=[&;]|\z)/) do |name, array, value|
-        params[name.start_with?("rest") ? "rest_route" : name] << array + value.to_s.sub(/(?:\?|%3f).*/im, "")
+      query.sub(/\A\?/, "").split(/[&;]/).zip(php_params(query)).each do |param, (name, _, _)|
+        next unless %w[rest_route routestring route q].include?(name)
+
+        written, _, value = param.partition("=")
+        params[name] << written[/(?:\[[^\]=&;]*\])*\z/] + value.sub(/(?:\?|%3f).*/im, "")
       end
       member_route = %r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-/.]|\z)}i
       routed = ->(value) { value.gsub(/%2f/i, "/").sub(/\A(?:\[[^\]]*\])+/, "").match?(member_route) }
@@ -1155,6 +1157,14 @@ module Nokodown
       return false unless rest || path.match?(%r{(?:\A|/)(?:members?|users?|profile|u)/(?:[^/]*\.)?\d+(?:[-.][^/]*)?/?\z}i)
 
       !rest.to_s.delete("/").empty? || !query.empty?
+    end
+
+    def directive_numbers(href)
+      directive = href.to_s[/:~:.*\z/m].to_s
+      return [] if directive.empty?
+
+      words = directive.gsub(/%([0-9a-f]{2})/i) { Regexp.last_match(1).hex.chr }.force_encoding(Encoding::UTF_8).scrub("")
+      Dom.squish(words).tr(" ", "-").scan(LOOSE_POST).flatten.map(&:to_i).uniq
     end
 
     def unreserved(href)
@@ -1352,25 +1362,18 @@ module Nokodown
       link = source if source.name == "a" && source.key?("href")
       link ||= Dom.ancestors_named(source, "a").find { |node| node.key?("href") }
       link ||= source.css("a[href]").find { |candidate| !Dom.text(candidate).empty? }
+      return DOUBT if link && (mine = account(author)) && other_account_link?(source, link, mine.split)
       unless link
         own = Dom.text(source)
         cites = ([source] + Dom.ancestors_named(source, "cite")).select { |node| node.name == "cite" }
         around = cites.select { |node| Dom.text(node) == own }.map { |node| Dom.key(node) }
         wide = cites.map { |node| Dom.key(node) } - around
-        authors = name_region(source).css("a[href][rel]").select { |candidate| MemberPanel.author_rel?(candidate) }
+        region = name_region(source)
+        authors = region.css("a[href][rel]").select { |candidate| MemberPanel.author_rel?(candidate) }
         return DOUBT if authors.any? { |candidate| Dom.ancestors_named(candidate, "cite").any? { |node| wide.include?(Dom.key(node)) } }
         if (mine = account(author))
           mine = mine.split
-          region = Dom.key(name_region(source))
-          return DOUBT if authors.any? do |candidate|
-            ids = ([candidate] + candidate.css(ACCOUNT)).flat_map { |node| accounts_of(node) }
-            node = candidate.parent
-            while node&.element? && Dom.key(node) != region
-              ids.concat(accounts_of(node))
-              node = node.parent
-            end
-            !(ids - mine).empty?
-          end
+          return DOUBT if authors.any? { |candidate| foreign_account?(candidate, name_region(source), mine) }
         end
 
         labelled = lambda do |node|
@@ -1393,14 +1396,36 @@ module Nokodown
           keys = beside.map { |value| profile_key(value) }.uniq
           return DOUBT unless (cited.map { |value| profile_key(value) } - keys).empty?
 
-          person = person_scope(source)
+          person = person_scope(source, region)
           return (keys.size == 1 ? beside.first : DOUBT) if person.nil?
           return person if person != DOUBT && keys == [profile_key(person)]
 
           return DOUBT
         end
       end
-      link ? link["href"] : person_scope(source)
+      link ? link["href"] : person_scope(source, region)
+    end
+
+    def other_account_link?(source, link, mine)
+      region = name_region(source)
+      key = nil
+      region.css("a[href][rel]").any? do |candidate|
+        next false if candidate == link || !MemberPanel.author_rel?(candidate)
+        next false unless foreign_account?(candidate, region, mine)
+
+        (key ||= profile_key(link["href"])) == profile_key(candidate["href"])
+      end
+    end
+
+    def foreign_account?(candidate, region, mine)
+      stop = Dom.key(region)
+      ids = ([candidate] + candidate.css(ACCOUNT)).flat_map { |node| accounts_of(node) }
+      node = candidate.parent
+      while node&.element? && Dom.key(node) != stop
+        ids.concat(accounts_of(node))
+        node = node.parent
+      end
+      mine.uniq.size > 1 ? !ids.empty? : !(ids - mine).empty?
     end
 
     def profile_key(href)
@@ -1433,14 +1458,14 @@ module Nokodown
       client.empty? ? folder : "#{folder}##{client.join('/')}"
     end
 
-    def person_scope(source)
+    def person_scope(source, region = nil)
       holder = source
       unless MemberPanel.typed_person?(source)
         text = Dom.text(source)
         inner = source.css("[itemscope], [typeof]").find { |node| Dom.text(node) == text }
         source = inner if inner
       end
-      return DOUBT if MemberPanel.related?(source, name_region(holder))
+      return DOUBT if MemberPanel.related?(source, region || name_region(holder))
 
       MemberPanel.person_around(source)
     end
@@ -1569,7 +1594,8 @@ module Nokodown
     end
 
     def inside?(node, container)
-      ([node] + node.ancestors.to_a).any? { |ancestor| Dom.key(ancestor) == Dom.key(container) }
+      key = Dom.key(container)
+      ([node] + node.ancestors.to_a).any? { |ancestor| Dom.key(ancestor) == key }
     end
 
     def unlinked_text(node)

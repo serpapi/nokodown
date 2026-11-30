@@ -200,10 +200,11 @@ module Nokodown
           end
           holder = item
           if svg && item.name == "img" &&
-             ([item] + item.ancestors.take_while { |node| node.element? && node.name != "cite" && !(node.name == "a" && node.key?("href")) }).any? { |node| hidden_by_class?(node) }
+             ([item] + item.ancestors.take_while { |node| node.element? && node.name != "cite" && !(node.name == "a" && node.key?("href")) }).any? { |node| removed_unseen?(node) }
             said = [item["aria-description"], item["title"]].map { |value| value.to_s.strip }.reject(&:empty?).uniq
             holder = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
             holder[MemberPanel::ALT] = [holder[MemberPanel::ALT], *said].compact.join("\n") unless said.empty?
+            PostAttribution::ACCOUNTS.each { |key| holder[key] = item[key] if item.key?(key) && !holder.key?(key) }
           elsif item.name == "svg" || (svg && item["role"] == "img" && !%w[img a cite].include?(item.name))
             titles = item.name == "svg" ? [item.at_css("title")&.content, item.at_css("desc")&.content] : []
             labels.concat([item["aria-label"], item["aria-description"], *titles, item["title"]].map { |value| value.to_s.strip }.uniq)
@@ -216,17 +217,19 @@ module Nokodown
           holder[MemberPanel::LABEL] = [holder[MemberPanel::LABEL], *labels].compact.join("\n") unless labels.empty?
           next unless svg && item.name == "img"
 
-          alts = [accessible_text(item), item["alt"].to_s.strip].uniq.filter_map do |alt|
-            owner = alt.match(OWNED_ALT)&.captures&.compact&.first&.strip
-            alt = owner unless owner.nil? || owner.empty? || owner.match?(AVATAR_ALT)
-            alt unless alt.empty? || alt.match?(AVATAR_ALT)
-          end
+          alts = [accessible_text(item), item["alt"].to_s.strip].uniq.filter_map { |alt| alt_owner(alt) }
           next if alts.empty?
 
           target = item.ancestors.find { |node| node.element? && (node.name == "cite" || (node.name == "a" && node.key?("href"))) } || cite
           target[MemberPanel::ALT] = [target[MemberPanel::ALT], *alts.uniq].compact.join("\n")
         end
       end
+    end
+
+    def alt_owner(alt)
+      owner = alt.match(OWNED_ALT)&.captures&.compact&.first&.strip
+      alt = owner unless owner.nil? || owner.empty? || owner.match?(AVATAR_ALT)
+      alt unless alt.empty? || alt.match?(AVATAR_ALT)
     end
 
     def accessible_text(node)
@@ -633,6 +636,12 @@ module Nokodown
       return !media["class"].to_s.include?("fallback-image") if media["aria-hidden"] == "true"
 
       media["style"].to_s.match?(HIDDEN_STYLE) || hidden_by_class?(media)
+    end
+
+    def removed_unseen?(node)
+      return node["hidden"] != "until-found" if node.key?("hidden")
+
+      node["aria-hidden"] == "true" || node["style"].to_s.match?(HIDDEN_STYLE) || hidden_by_class?(node)
     end
 
     def hidden_by_class?(node)
