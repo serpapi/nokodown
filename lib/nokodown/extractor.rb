@@ -9,6 +9,11 @@ module Nokodown
     REMOVED_LINK_SHARE = 0.5
     TITLE_BLOCKS = 3
     MIN_BUDGET = 1000
+    # Content chosen inside a table, a figure, a caption or a gallery, whose
+    # links all stay.
+    CLASS = "translate(@class, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
+    IN_TABLE = "ancestor::table|ancestor::figure|ancestor::figcaption|ancestor::*[" \
+               "contains(#{CLASS}, 'caption') or contains(#{CLASS}, 'gallery') or contains(#{CLASS}, 'figure')]"
     # A paragraph that long makes the excerpt when the page gives none.
     EXCERPT_MIN = 80
 
@@ -54,6 +59,7 @@ module Nokodown
     # so a page costs at most one short render and a whole one.
     def content(nodes, mode, urls, metadata)
       redundant = redundant_images(nodes, mode, urls)
+      @ambiguous = (Markdown::LinkAddresses.ambiguous(nodes, urls) if @links && mode != :full && !@in_table)
       budget = @max_length && [@max_length * 2, MIN_BUDGET].max
       blocks, settled = render(nodes, mode, urls, redundant, metadata, budget)
       settled ? blocks : render(nodes, mode, urls, redundant, metadata, nil).first
@@ -71,7 +77,10 @@ module Nokodown
       h1 = blocks.any? { |block| block.kind == :heading && block.level == 1 }
       opening = blocks.size >= TITLE_BLOCKS || blocks.any? { |block| block.kind == :heading }
       blocks = with_title(blocks, metadata) if @title
-      [blocks, !more || settled?(blocks, h1, opening, renderer.rendered_images, nodes, metadata)]
+      return [blocks, false] if more && !settled?(blocks, h1, opening, renderer.rendered_images, nodes, metadata)
+
+      blocks = Markdown::LinkAddresses.call(blocks, @ambiguous, limit: @max_length) if @ambiguous
+      [blocks, !more || long_enough?(blocks)]
     end
 
     # An image whose copies so far are all redundant can still have one that
@@ -84,6 +93,10 @@ module Nokodown
       return false if @title && !opening && metadata[:title] && metadata[:site].name?(metadata[:title])
       return false if metadata[:excerpt].nil? && blocks.none? { |block| long_paragraph?(block) }
 
+      long_enough?(blocks)
+    end
+
+    def long_enough?(blocks)
       blocks.sum { |block| block.text.length + 2 } - 2 >= @max_length
     end
 
@@ -111,6 +124,7 @@ module Nokodown
       end
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
       attribution&.write(selection.nodes)
+      @in_table = selection.nodes.any? { |node| !node.xpath(IN_TABLE).empty? }
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
         return [lead + cleaned_article(selection.nodes, page_type), :article]
