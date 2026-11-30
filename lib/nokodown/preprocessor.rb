@@ -112,6 +112,7 @@ module Nokodown
       @body.xpath(LINKS_XPATH).to_a.each { |link| restore_link_target(link) if UrlResolver.normalize(link["href"]).empty? }
       @body.css("video, audio").to_a.each { |media| keep_playable(media) }
       @body.css(JUNK_SELECTOR).to_a.each(&:remove)
+      LeakedMarkup.clean(@body)
       @body.css(@full ? FULL_CONTROLS : CONTROLS).to_a.each(&:remove)
       @body.css("iframe").to_a.each { |iframe| iframe.remove unless Preprocessor.video_embed?(iframe["src"]) }
       @body.css("pre [class], table[class] td[class]").to_a.each { |node| node.remove if node["class"].downcase.match?(LINE_NUMBERS) }

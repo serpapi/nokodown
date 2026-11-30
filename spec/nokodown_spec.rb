@@ -874,6 +874,25 @@ RSpec.describe Nokodown do
     end
   end
 
+  describe "markup escaped into alt text" do
+    def convert(body)
+      Nokodown.to_markdown("<body>#{body}</body>", url: "https://example.com/page", title: false)
+    end
+
+    it "reads alt text that holds escaped markup as text" do
+      convert('<p><img src="/pinot.jpg" alt="2020 Pinot Noir &lt;br /&gt; Presqu’ile Vineyard"></p>')
+        .should == "![2020 Pinot Noir Presqu’ile Vineyard](https://example.com/pinot.jpg)"
+      convert('<p><img src="/b.jpg" alt="Spot the anomaly?&lt;br&gt;&lt;small&gt;Photo by Ricardo&lt;/small&gt;"></p>')
+        .should == "![Spot the anomaly? Photo by Ricardo](https://example.com/b.jpg)"
+    end
+
+    it "keeps an alt text's own less-than signs and a tag it names" do
+      convert('<p><img src="/a.jpg" alt="Pick 1 &lt; 2 &lt;br&gt; or x&lt;y &lt;br/&gt;and y&gt;z"></p>')
+        .should == "![Pick 1 < 2 or x\\<y and y>z](https://example.com/a.jpg)"
+      convert('<p><img src="/c.jpg" alt="30 Years of &lt;br&gt; Tags"></p>').should == "![30 Years of \\<br> Tags](https://example.com/c.jpg)"
+    end
+  end
+
   describe "encodings" do
     it "transcodes binary input using the declared charset" do
       html = "<html><head><meta charset=\"windows-1252\"></head><body><p>caf\xE9</p></body></html>".b
