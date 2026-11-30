@@ -97,7 +97,427 @@ RSpec.describe Nokodown::PostAttribution do
 
     markdown.should include("**wren** · May 3, 2024\n\n#{question}")
     markdown.should include("**basil** · May 3, 2024\n\n#{answer}")
+    markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
     markdown.should_not include("Reaction score")
+  end
+
+  it "keeps what a post's body holds under a member panel's class" do
+    quote = "<blockquote><div class='message-user'><a class='username' href='/members/celia'>celia</a></div>" \
+            "<p>Rye flour wakes a sluggish starter faster than anything else I have tried.</p></blockquote>"
+    bodies = [
+      ["wren", "<p>I keep it beside a bowl of <span class='user-info'>green apples</span> all night.</p>#{quote}<p>#{question}</p>"],
+      ["basil", "<p>#{answer}</p><pre><code>feed(<span class='userinfo'>starter</span>)</code></pre>"]
+    ]
+    [->(body) { "<div class='message-content'><div class='bbWrapper'>#{body}</div></div>" }, ->(body) { body }].each do |wrap|
+      posts = bodies.map do |name, body|
+        user = "<h4 class='message-name'><a class='username' href='/members/#{name}'>#{name}</a></h4>"
+        "<article class='message'><section class='message-user'>#{user}<dl class='pairs'><dt>Joined</dt><dd>Jan 2020</dd></dl></section>" \
+          "<div class='message-main'><header class='message-attribution'>#{user}" \
+          "<a href='/posts/1'><time datetime='2024-05-03T08:45:00Z'>May 3, 2024</time></a></header>#{wrap.call(body)}</div></article>"
+      end
+      markdown = thread(posts)
+
+      markdown.should include("a bowl of green apples all night")
+      markdown.should include("feed(starter)")
+      markdown.should include("celia")
+      markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
+    end
+  end
+
+  it "keeps the member panel of a reply nested in a post" do
+    comment = lambda do |name, day, body, replies: "", head: true, panel: ""|
+      "<div class='comment'><div class='user-info'><a class='username' href='/u/#{name}'>#{name}</a> Posts: 12#{panel}</div>" \
+        "#{"<div class='comment-head'><time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div>" if head}" \
+        "<div class='comment-body'><p>#{body}</p></div>#{replies}</div>"
+    end
+    [
+      comment.call("basil", 4, answer),
+      comment.call("basil", 3, answer),
+      comment.call("basil", 4, answer, head: false),
+      comment.call("basil", 4, answer, head: false, panel: " <time datetime='2024-05-04T08:45:00Z'>May 4, 2024</time>")
+    ].each do |reply|
+      markdown = thread([comment.call("wren", 3, question, replies: "<div class='replies'>#{reply}</div>"), comment.call("fern", 5, question.upcase)])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**fern** · May 5, 2024")
+      markdown.should match(/\*\*basil\*\*.*\n\n(?:May [34], 2024\n\n)?#{Regexp.escape(answer)}/)
+      markdown.scan(/\*\*(?:wren|fern)\*\*/).size.should == 2
+    end
+  end
+
+  it "writes the post's line when the member panel holds a date of its own" do
+    user = ->(name) { "<h4 class='message-name'><a class='username' href='/members/#{name}'>#{name}</a></h4>" }
+    main = lambda do |name, body, cell = "message-main"|
+      "<div class='#{cell}'><header class='message-attribution'>#{user.call(name)}" \
+        "<a href='/posts/1'><time datetime='2024-05-03T08:45:00Z'>May 3, 2024</time></a></header>" \
+        "<div class='message-content'><div class='bbWrapper'>#{body}</div></div></div>"
+    end
+    panel = ->(name) { "<section class='message-user'>#{user.call(name)}<div>Last post <time datetime='2024-06-01T10:00:00Z'>Jun 1, 2024</time></div></section>" }
+    layouts = [
+      ->(name, body) { "<article class='message'>#{main.call(name, body)}<div class='message-cell--user'>#{panel.call(name)}</div></article>" },
+      lambda do |name, body|
+        "<article class='message'><div class='message-inner'><div class='message-cell message-cell--user'>#{panel.call(name)}</div>" \
+          "#{main.call(name, body, 'message-cell message-cell--main')}</div></article>"
+      end
+    ]
+    layouts.each do |layout|
+      markdown = thread([layout.call("wren", question), layout.call("basil", answer)])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**basil** · May 3, 2024\n\n#{answer}")
+      markdown.scan(/\*\*(?:wren|basil)\*\*(?! · Last post)/).size.should == 2
+      markdown.scan("Last post Jun 1, 2024").size.should be <= 2
+    end
+  end
+
+  it "writes one line when the member panel stands in a cell of its own" do
+    user = ->(name) { "<a class='username' href='/members/#{name}'>#{name}</a>" }
+    rest = lambda do |name, day|
+      "<div class='message-main'><header class='message-attribution'>#{user.call(name)} " \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></header>" \
+        "<div class='message-content'><p>#{name == 'wren' ? question : answer}</p></div></div>"
+    end
+    layouts = [
+      ->(name, day) { "<div id='post-#{day}'><div><section class='message-user'>#{user.call(name)}</section></div>#{rest.call(name, day)}</div>" },
+      lambda do |name, day|
+        "<article class='message'><div class='message message-cell--user'><section class='message-user'>#{user.call(name)}</section></div>" \
+          "#{rest.call(name, day)}</article>"
+      end
+    ]
+    layouts.each do |layout|
+      markdown = thread([layout.call("wren", 3), layout.call("basil", 5)])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
+      markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
+    end
+  end
+
+  it "writes one line where the post's subject stands between the member panel and the post's line" do
+    posts = [["wren", 3, "Starter", question], ["basil", 5, "Re: Starter", answer]].map do |name, day, subject, body|
+      "<div id='p#{day}' class='post has-profile'><div class='inner'>" \
+        "<dl class='postprofile'><dt><a class='username' href='/members/#{name}'>#{name}</a></dt>" \
+        "<dd class='profile-posts'><strong>Posts:</strong> 41</dd></dl>" \
+        "<div class='postbody'><h3><a href='#p#{day}'>#{subject}</a></h3>" \
+        "<p class='author'>by <strong><a class='username' href='/members/#{name}'>#{name}</a></strong> " \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
+    end
+    markdown = thread(posts, head: '<meta name="generator" content="phpBB">')
+
+    markdown.should include("### Re: Starter\n\n**basil** · May 5, 2024\n\n#{answer}")
+    markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
+  end
+
+  it "keeps the member panel's line when its column holds more" do
+    ["<p class='userTitle'>Moderator</p>", "<p>Posts: 41</p>"].each do |extra|
+      posts = [["wren", 3, question], ["basil", 5, answer]].map do |name, day, body|
+        user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+        "<article class='message'><div class='message-cell--user'><section class='message-user'>#{user}</section>#{extra}</div>" \
+          "<div class='message-main'><header class='message-attribution'>#{user} <time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></header>" \
+          "<div class='message-content'><p>#{body}</p></div></div></article>"
+      end
+      markdown = thread(posts)
+
+      markdown.should include("**wren**\n\n#{extra.gsub(/<[^>]+>/, '')}\n\n**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
+    end
+  end
+
+  it "keeps a short post whole that links out" do
+    linked = "<div class='message'><div class='message-user'><a class='username' href='/members/SourdoughBaker'>SourdoughBaker</a></div>" \
+             "<header><a class='username' href='/members/SourdoughBaker'>SourdoughBaker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>Keep enough room in the jar for a full rise. <a href='/guide'>Feeding instructions</a></p></div>"
+    markdown = thread([linked, post("basil", "<time datetime='2024-05-04T09:10:00Z'>May 4, 2024</time>", "<p>#{answer}</p><p>#{question}</p>")])
+
+    markdown.should include("**SourdoughBaker** · May 3, 2024\n\nKeep enough room in the jar for a full rise. [Feeding instructions]")
+    markdown.scan("**SourdoughBaker**").size.should == 1
+  end
+
+  it "keeps the member panel's line before a reply or a quote of the poster's" do
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<div class='message-main'><header>#{user} <time>May 3, 2024</time></header><p>#{question}</p>"
+    [
+      "#{head}</div><div class='response'><div class='message-user'>#{user} <time>May 4, 2024 at 08:45 UTC</time></div>" \
+        "<div><a href='/mixing-log.pdf'>Log</a></div></div>",
+      "#{head}<div class='quote'><div class='message-user'>#{user}</div><span>I agree.</span></div></div>",
+      "#{head}<div class='message-user'>#{user}<time>May 2, 2024</time></div><p>That advice worked.</p></div>",
+      "#{head}</div><div class='response'><div class='message-user'>#{user}</div><ul><li><input type='checkbox' checked></li></ul></div>"
+    ].each do |inner|
+      markdown = thread([
+        "<article class='message'><div class='message-user'>#{user}</div>#{inner}</article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should match(/#{Regexp.escape(question)}\n\n\*\*wren\*\*( · May [42], 2024( at 08:45 UTC)?)?\n\n(\[Log\]|I agree\.|That advice worked\.|\*\*basil\*\*)/)
+    end
+  end
+
+  it "keeps the member panel's line in a quote or a reply of the poster's" do
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<header>#{user} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>"
+    panel = "<div class='message-user'>#{user}</div>"
+    {
+      "<div class='quote'><div class='message-user'>#{user}</div><span>I agree.</span></div>#{head}" => "I agree.",
+      "<div class='quote'><div class='message-user'>#{user}</div><img src='/starter.png' alt='Starter photo'></div>#{head}" => "![Starter photo]",
+      "<article class='message'><div class='message-user'>#{user}</div><p>I agree.</p></article>#{head}" => "I agree.",
+      "#{head}<div class='quote'><div class='message-user'>#{user}</div><math alttext='2^{10}=1024'></math></div>" => "$2^{10}=1024$",
+      "<figure><figcaption>#{panel}</figcaption><blockquote><p>I agree.</p></blockquote></figure>#{head}" => "> I agree.",
+      "<q><span class='message-user'>#{user}</span>Yes.</q>#{head}" => "Yes.",
+      "<div><cite>#{panel}</cite><blockquote>I fed mine twice.</blockquote></div>#{head}" => "> I fed mine twice.",
+      "<details><summary>Earlier reply</summary>#{panel}<blockquote>I fed mine twice.</blockquote></details>#{head}" => "> I fed mine twice.",
+      "<div class='quote-author user-info'>#{user}</div><p>I agree.</p>#{head}" => "I agree.",
+      "<div class='blockquote'>#{panel}<p>I agree.</p></div>#{head}" => "I agree.",
+      "<div class='bbquote'>#{panel}<p>I agree.</p></div>#{head}" => "I agree.",
+      "<div class='quotation'>#{panel}<p>I agree.</p></div>#{head}" => "I agree.",
+      "<div role='blockquote'>#{panel}<p>I agree.</p></div>#{head}" => "I agree.",
+      "<div>#{panel}<p id='quote-435'>I agree.</p></div>#{head}" => "I agree.",
+      "<section>#{panel}<div id='blockquote-2'><p>I agree.</p></div></section>#{head}" => "I agree.",
+      "#{panel}<p>I agree.</p>#{head}" => "I agree.",
+      "#{panel}<span>I agree.</span>#{head}" => "I agree."
+    }.each do |inner, shown|
+      markdown = thread([
+        "<article class='message'><div class='message-user'>#{user}</div>#{inner}</article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**wren**\n\n#{shown}")
+    end
+
+    markdown = thread([
+      "<article class='message'>#{panel}#{head}<figure><blockquote>I fed mine twice.</blockquote>" \
+      "<figcaption class='message-user'>#{user}</figcaption></figure></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ])
+
+    markdown.should include("> I fed mine twice.\n\n**wren**\n\n**basil**")
+  end
+
+  it "keeps the member panel's line of a reply in a post of its kind" do
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<header>#{user} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>"
+    kinds = [["message unread", "unread message"], ["message dark", "message light"], ["theme-dark message", "message theme-light"],
+             ["unread message", "read message"]]
+    kinds.product([["post-435", "post-436"], nil]).each do |(outer, inner), ids|
+      outer_id, inner_id = ids&.map { |id| " id='#{id}'" }
+      markdown = thread([
+        "<article class='#{outer}'#{outer_id}><article class='#{inner}'#{inner_id}><div class='message-user'>#{user}</div>" \
+        "<p>I agree.</p></article>#{head}</article>",
+        "<article class='#{outer}'><header><a class='username' href='/members/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+        "<p>#{answer}</p></article>"
+      ])
+
+      markdown.should include("**wren**\n\nI agree.\n\n**wren** · May 3, 2024\n\n#{question}")
+    end
+  end
+
+  it "keeps the member panel's line where it says more than the post's" do
+    posts = [
+      ["<a class='username' href='/members/101'>Wren</a>", "<a class='username' href='/members/202'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/WREN'>Wren</a>", "<a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='https://bakers.example.net/members/wren'>Wren</a>",
+       "<a class='username' href='https://example.com/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='https://elsewhere.example/members/wren'>Wren</a>", "<a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a href='/members/72'><span class='username'>Wren</span><span class='badge'>Pro</span></a>",
+       "<a class='username' href='/members/84'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/72'>Wren</a>", "<a href='/members/84'><span class='username'>wren</span></a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/72'>Wren</a>",
+       "<span itemprop='author'><a href='/members/72'>Team</a><a href='/members/84' itemprop='name'>wren</a></span> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/users#/profiles/191'>Wren</a>", "<a class='username' href='/users#/profiles/105'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/users#@server/a/'>Wren</a>", "<a class='username' href='/users#@server/a'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/wren/'>Wren</a>", "<a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='http://example.com/members/wren'>Wren</a>", "<a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/user?icid=72'>Wren</a>", "<a class='username' href='/user?icid=84'>wren</a> <time>May 3, 2024</time>"],
+      ["<a href='/members/72'><span class='username'>Wren</span><span class='badge'>Pro</span></a><span>Referred by <a href='/members/84'>Wren</a></span>",
+       "<a class='username' href='/members/84'>wren</a> <time>May 3, 2024</time>"],
+      ["<a href='/members/72'><span class='username'>Wren</span></a><span>Last visitor:</span><a class='username' href='/members/84'>Wren</a>",
+       "<a class='username' href='/members/84'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/wren'>wren</a><div class='post-time'>May 3, 2024 at 08:45 UTC</div>",
+       "<a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time>"],
+      ["<a class='username' href='/members/wren'>wren</a><span class='post-date'>May 3, 2024</span>",
+       "<a class='username' href='/members/wren'>wren</a> <time>Yesterday</time>"]
+    ]
+    posts.each do |panel, header|
+      markdown = thread([
+        "<article class='message'><div class='message-user'>#{panel}</div><div class='message-main'><header>#{header}</header><p>#{question}</p></div></article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.scan(/\*\*wren\*\*/i).size.should == 2
+      markdown.should include("#{question}")
+    end
+  end
+
+  it "writes one line where the member panel links to the post's profile" do
+    ["../members/wren", "https://example.com:443/members/wren", "HTTPS://Example.com/members/wren"].each do |link|
+      markdown = thread([
+        "<article class='message'><div class='message-user'><a class='username' href='#{link}'>wren</a></div>" \
+        "<div class='message-main'><header><a class='username' href='/members/wren'>wren</a> <time>May 3, 2024</time></header>" \
+        "<p>#{question}</p></div></article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.scan("**wren**").size.should == 1
+    end
+
+    markdown = thread([
+      "<article class='message'><div class='message-user'><a class='username' href='./wren'>wren</a></div>" \
+      "<div class='message-main'><header><a class='username' href='https://example.com/people/wren'>wren</a> <time>May 3, 2024</time></header>" \
+      "<p>#{question}</p></div></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ], head: '<meta name="generator" content="XenForo"><base href="https://example.com/people/">')
+
+    markdown.scan("**wren**").size.should == 1
+  end
+
+  it "keeps the member panel's line after text in the post, or after the post's line" do
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<header>#{user} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>"
+    panel = "<div class='message-user'>#{user}</div>"
+    {
+      "#{head}<p>Last edited by</p>#{panel}" => "Last edited by\n\n**wren**\n\n**basil**",
+      "<div>Reviewed by</div>#{panel}#{head}" => "Reviewed by\n\n**wren**\n\n**wren** · May 3, 2024",
+      "<p>Last edited by —</p>#{panel}#{head}" => "Last edited by —\n\n**wren**\n\n**wren** · May 3, 2024",
+      "<p>Última edición de</p>#{panel}#{head}" => "Última edición de\n\n**wren**\n\n**wren** · May 3, 2024",
+      "<p>Last edited by <span>(moderator)</span></p>#{panel}#{head}" => "(moderator)\n\n**wren**\n\n**wren** · May 3, 2024",
+      "#{head}<p>Laatst bewerkt door</p>#{panel}" => "Laatst bewerkt door\n\n**wren**\n\n**basil**",
+      "#{head}<p>最終編集者</p>#{panel}" => "最終編集者\n\n**wren**\n\n**basil**",
+      "#{head}<p>I independently reproduced this.</p>#{panel}" => "I independently reproduced this.\n\n**wren**\n\n**basil**",
+      "#{head}<blockquote>Mix again tomorrow.</blockquote><div class='citation'>#{panel}</div>" => "> Mix again tomorrow.\n\n**wren**\n\n**basil**"
+    }.each do |inner, shown|
+      markdown = thread([
+        "<article class='message'>#{inner}</article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include(shown)
+    end
+  end
+
+  it "keeps a link beside the member panel's line" do
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<header>#{user} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>"
+    {
+      "<div class='quote'><div class='message-user'>#{user}</div><a href='/log.pdf'>Log</a></div>#{head}" => "[Log](https://example.com/log.pdf)",
+      "#{head}<div class='attachment'><div class='user-info'>#{user}</div><a href='/log.pdf'>Mixing log</a></div>" =>
+        "[Mixing log](https://example.com/log.pdf)"
+    }.each do |inner, shown|
+      markdown = thread([
+        "<article class='message'>#{inner}</article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include(shown)
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+    end
+  end
+
+  it "keeps the member panel's line where the profile is in doubt" do
+    [
+      ["<a class='username' href='/?member=72'>Wren</a>", "<a class='username' href='?member=72'>Wren</a>", nil],
+      ["<a class='username' href='/#wren'>Wren</a>", "<a class='username' href='#wren'>Wren</a>", nil],
+      ["<span class='username'>Wren</span><span>Referred by <a href='/members/72'>Wren</a></span>",
+       "<a class='username' href='/members/72'>Wren</a>", "https://example.com/threads/starter"]
+    ].each do |panel, header, url|
+      html = "<html><head><meta name='generator' content='XenForo'><title>Starter</title></head><body><main>" \
+             "<article class='message'><header>#{header} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>" \
+             "<div>Guest contributor</div><div class='user-info'>#{panel}</div></article>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>#{answer}</p></article></main></body></html>"
+      markdown = url ? Nokodown.to_markdown(html, url: url) : Nokodown.to_markdown(html)
+
+      markdown.should include("Guest contributor\n\n**Wren**\n\n**Fern** · May 5, 2024")
+    end
+  end
+
+  it "keeps the member panel's line that links to the profile" do
+    markdown = thread([
+      "<article class='message'><a class='member-card' href='/members/101'><div class='message-user'><span class='username'>wren</span></div></a>" \
+      "<header><a class='username' href='/members/wren'>wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ])
+
+    markdown.should include("[**wren**](https://example.com/members/101)")
+    markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+  end
+
+  it "keeps the member panel's line where the post's line is not shown" do
+    layouts = [
+      lambda do |name, day, body|
+        user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+        "<table class='tborder'><tr><td><div class='message-user'>#{user}</div></td></tr>" \
+          "<tr><td><header>#{user} <time datetime='2024-05-0#{day}'>May #{day}, 2024</time></header></td></tr><tr><td><p>#{body}</p></td></tr></table>"
+      end,
+      lambda do |name, day, body|
+        user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+        "<article class='message'><dl><dd><div class='message-user'>#{user}</div></dd>" \
+          "<header>#{user} <time datetime='2024-05-0#{day}'>May #{day}, 2024</time></header><dd><p>#{body}</p></dd></dl></article>"
+      end
+    ]
+    layouts.each do |layout|
+      markdown = thread([layout.call("wren", 3, question), layout.call("basil", 5, answer)])
+
+      markdown.should match(/\*\*wren\*\*.*\n\n(- )?#{Regexp.escape(question)}|\*\*wren\*\*; #{Regexp.escape(question)}/)
+      markdown.should match(/\*\*basil\*\*.*\n\n(- )?#{Regexp.escape(answer)}|\*\*basil\*\*; #{Regexp.escape(answer)}/)
+    end
+  end
+
+  it "keeps the member panel's line in a table" do
+    row = lambda do |name, day, body, extra|
+      user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+      "<tr><td>#{extra}<div class='message-user'>#{user}</div></td>" \
+        "<td><header>#{user} <time datetime='2024-05-0#{day}'>May #{day}, 2024</time></header><p>#{body}</p></td></tr>"
+    end
+    {
+      ["<table><caption><a href='/archives/friday'>Friday fermentation log</a></caption>", ""] => "[Friday fermentation log](https://example.com/archives/friday)",
+      ["<table role='presentation'>", "<iframe src='https://www.youtube.com/embed/abcd1234567' title='Starter demonstration'></iframe>"] =>
+        "[Starter demonstration](https://www.youtube.com/watch?v=abcd1234567)",
+      ["<table role='presentation'>", "<math alttext='2^3'></math>"] => "$2^3$"
+    }.each do |(open, extra), shown|
+      markdown = thread(["#{open}#{row.call('wren', 3, question, extra)}#{row.call('basil', 5, answer, '')}</table>"],
+                        head: '<meta name="generator" content="vBulletin">')
+
+      markdown.should include(shown)
+      markdown.should include(question)
+      markdown.should include(answer)
+    end
+
+    user = "<a class='username' href='/members/wren'>wren</a>"
+    head = "<header>#{user} <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p>"
+    basil = "<header><a class='username' href='/members/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header><p>#{answer}</p>"
+    caption = "<caption><a href='/archives/friday'>Friday fermentation log</a></caption>"
+    {
+      "<table>#{caption}<tr><td><div class='desktop message-user'>#{user}</div><div class='mobile message-user'>#{user}</div></td>" \
+      "<td>#{head}</td></tr><tr><td></td><td>#{basil}</td></tr></table>" => "[Friday fermentation log](https://example.com/archives/friday)",
+      "<table>#{caption}<tr><td><table role='presentation'><tr><td><div class='message-user'>#{user}</div></td></tr></table></td>" \
+      "<td>#{head}</td></tr><tr><td></td><td>#{basil}</td></tr></table>" => "[Friday fermentation log](https://example.com/archives/friday)",
+      "<table><tr><td><div class='message-user'>#{user}</div></td><td>#{head}</td><td>Starter</td></tr>" \
+      "<tr><td><div class='message-user'><a class='username' href='/members/basil'>basil</a></div></td><td>#{basil}</td><td>Starter</td></tr>" \
+      "<tr><td>Attachment</td><td><iframe src='https://www.youtube.com/embed/abcd1234567' title='Starter demonstration'></iframe></td><td></td></tr>" \
+      "<tr><td>Bake</td><td>Cover the loaf.</td><td></td></tr></table>" => "[Starter demonstration](https://www.youtube.com/watch?v=abcd1234567)"
+    }.each do |table, shown|
+      markdown = thread([table], head: '<meta name="generator" content="vBulletin">')
+
+      markdown.should include(shown)
+      markdown.should include(question)
+      markdown.should include(answer)
+    end
+  end
+
+  it "keeps the poster's name where the post's line has no place" do
+    posts = [["wren", 3, question], ["basil", 5, answer]].map do |name, day, body|
+      user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+      time = "<time datetime='2024-05-0#{day}'>May #{day}, 2024</time>"
+      "<article class='message'><div class='message-cell message-cell--user'><div class='message-user'>#{user}</div><div>#{time}</div></div>" \
+        "<div class='message-cell message-cell--main'><header>#{user} #{time}</header>" \
+        "#{"<div class='share-buttons'>Share this post with other bakers</div>" if name == 'wren'}<p>#{body}</p></div></article>"
+    end
+    markdown = thread(posts)
+
+    markdown.should match(/\*\*wren\*\*.*\n\n(May 3, 2024\n\n)?#{Regexp.escape(question)}/)
+    markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
   end
 
   it "shows a full date where the page shows a relative one" do

@@ -104,10 +104,15 @@ module Nokodown
       @links = {}
       @images = {}
       @same_page = {}
+      @targets = {}
     end
 
     def resolve(href)
       @links.fetch(href) { @links[href.dup.freeze] = link(href).freeze }
+    end
+
+    def target(href)
+      @targets.fetch(href) { @targets[href.dup.freeze] = absolute(href, &:normalize).freeze }
     end
 
     def resolve_image(src)

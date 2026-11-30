@@ -53,6 +53,165 @@ module Nokodown
     REPLACED = "data-nokodown-replaced"
     SUBJECT = "data-nokodown-subject"
     HEADINGS = "h1, h2, h3, h4, h5, h6"
+    POST = "data-nokodown-post"
+    LINE = "data-nokodown-line"
+    PANEL = "data-nokodown-panel"
+    REPEAT = "data-nokodown-repeat"
+    MORE = "+"
+    MAX_STEPS = 500
+    SHOWN = %w[img picture video audio iframe embed object svg canvas math input hr].freeze
+    SHOWN_PARTS = SHOWN.join(", ").freeze
+    SEPARATOR = /\A\s*·\s*/.freeze
+    ABSOLUTE = %r{\A[a-z][a-z0-9+.-]*://}i.freeze
+    PANEL_CANDIDATES = %w[user poster author profile].flat_map { |word| ["[class*=#{word} i]", "[id*=#{word} i]"] }.join(", ").freeze
+    QUOTE = /(?<![a-z])(?<!to-)(?:block|bb)?quot(?:e|ation)/.freeze
+    QUOTE_TAGS = %w[blockquote q cite figure figcaption details].freeze
+    QUOTE_PARTS = (QUOTE_TAGS + %w[[class] [id] [role]]).join(", ").freeze
+    REPLY_PARTS = %w[p blockquote pre table ul ol].join(", ").freeze
+    CELLS = %w[td th dt dd].freeze
+    RENDERED = {
+      "table" => %w[tr thead tbody tfoot], "thead" => %w[tr], "tbody" => %w[tr], "tfoot" => %w[tr],
+      "tr" => %w[td th], "dl" => %w[dt dd div]
+    }.freeze
+
+    class << self
+      def finish(nodes, urls = nil)
+        repeats = nodes.flat_map { |node| (node[REPEAT] ? [node] : []) + node.css("[#{REPEAT}]").to_a }
+        return nodes if repeats.empty?
+
+        roots = nodes.each_with_index.to_h { |node, index| [Dom.key(node), index] }
+        roots.delete(nil)
+        removed = repeats.select { |repeat| !repeat[REPEAT].empty? && !cell?(repeat) && repeated?(repeat, nodes, roots, urls) }
+        removed.each(&:remove)
+        keys = removed.filter_map { |line| Dom.key(line) }.to_set
+        nodes.reject { |node| keys.include?(Dom.key(node)) }
+      end
+
+      private
+
+      def repeated?(repeat, nodes, roots, urls)
+        return false unless alone?(repeat)
+
+        number = mark(repeat).first
+        node = following(repeat, nodes, roots)
+        MAX_STEPS.times do
+          if node.nil? || (node.element? && (node[LINE] || node[REPEAT]) && mark(node).first != number)
+            return false
+          elsif node.element? && node[LINE]
+            return rendered?(node, roots) && same_line?(repeat, node, urls) && !preceded?(repeat, node, roots)
+          elsif node.element? && (node[REPEAT] || node[SUBJECT])
+            node = following(node, nodes, roots)
+          elsif node.element?
+            return false if SHOWN.include?(node.name)
+
+            node = node.child || following(node, nodes, roots)
+          else
+            return false if node.text? && Dom.char_count(node.content).positive?
+
+            node = following(node, nodes, roots)
+          end
+        end
+        false
+      end
+
+      def alone?(repeat)
+        !repeat[REPEAT].split(" ", 2).first.end_with?(MORE)
+      end
+
+      def cell?(repeat)
+        Dom.ancestors_named(repeat, *CELLS).any?
+      end
+
+      def preceded?(repeat, line, roots)
+        post = Set.new
+        node = line
+        while node&.element?
+          post << Dom.key(node)
+          node = node.parent
+        end
+        node = repeat
+        MAX_STEPS.times do
+          if (previous = node.previous_sibling)
+            node = previous
+            next unless node.text? || node.element?
+            return true if Dom.char_count(node.content).positive?
+            return true if node.element? && (SHOWN.include?(node.name) || node.at_css(SHOWN_PARTS))
+          else
+            node = node.parent
+            return false if node.nil? || !node.element? || post.include?(Dom.key(node)) || roots.key?(Dom.key(node))
+          end
+        end
+        true
+      end
+
+      def rendered?(line, roots)
+        node = line
+        until roots.key?(Dom.key(node))
+          parent = node.parent
+          return false unless parent&.element?
+
+          children = RENDERED[parent.name] || (definitions?(parent, roots) && RENDERED["dl"])
+          return false if children && !children.include?(node.name)
+
+          node = parent
+        end
+        true
+      end
+
+      def definitions?(node, roots)
+        while node.name == "div" && !roots.key?(Dom.key(node))
+          node = node.parent
+          return false unless node&.element?
+          return true if node.name == "dl"
+        end
+        false
+      end
+
+      def following(node, nodes, roots)
+        until node.element? && (index = roots[Dom.key(node)])
+          return node.next_sibling if node.next_sibling
+
+          node = node.parent
+          return if node.nil? || !node.element?
+        end
+        nodes[index + 1]
+      end
+
+      def same_line?(repeat, line, urls)
+        number, href = mark(repeat)
+        own_number, own_href = mark(line)
+        return false unless number == own_number && same_profile?(href, own_href, urls)
+
+        name, date = parts(repeat)
+        own_name, own_date = parts(line)
+        return false if name.nil? || own_name.nil?
+
+        name.sub(BY, "").casecmp?(own_name) && (date.empty? || date.casecmp?(own_date))
+      end
+
+      def mark(line)
+        number, href = (line[LINE] || line[REPEAT]).split(" ", 2)
+        [number.to_s.chomp(MORE), href]
+      end
+
+      def parts(line)
+        strong = line.first_element_child
+        return unless strong&.name == "strong"
+
+        name = Dom.text(strong)
+        [name, Dom.text(line).delete_prefix(name).sub(SEPARATOR, "")]
+      end
+
+      def same_profile?(href, other, urls)
+        return true if href.nil? || other.nil? || href == other
+
+        return false unless urls
+
+        target = urls.target(href)
+        other_target = urls.target(other)
+        !target.nil? && target == other_target && target.match?(ABSOLUTE)
+      end
+    end
 
     def initialize(body)
       @body = body
@@ -66,10 +225,7 @@ module Nokodown
       return self unless dated_above?(posts)
 
       posts.each { |post| mark(post) }
-      # A member panel that repeats the post's date (XenForo themes) is a post
-      # of its own inside the post, with the same author: removing its panels
-      # first would detach the author the outer post reads.
-      posts.each { |post| remove_member_panels(post.node, post.placement.body) }
+      mark_member_panels(posts)
       ads.each { |ad| ad.node[REPLACED] = "" }
       self
     end
@@ -85,11 +241,13 @@ module Nokodown
         node.remove
       end
       selected = nodes.map { |node| Dom.key(node) }
-      bodies.each do |body|
+      lines = bodies.map do |body|
         line = line(body[AUTHOR], body[DATE])
         selected.include?(Dom.key(body)) ? body.prepend_child(line) : body.add_previous_sibling(line)
+        [line, body]
       end
       Dom.assign_keys(@body)
+      lines.each { |line, body| line[LINE] = body[POST] if body[POST] }
     end
 
     private
@@ -259,31 +417,178 @@ module Nokodown
       @titles.any? { |title| Dom.key(title) != Dom.key(heading) && Dom.text(title) == text }
     end
 
-    # Boilerplate removal would reduce each to a line naming the poster
-    # again.
-    def remove_member_panels(post, body)
-      post.css("[class]").each do |node|
-        node.remove if MemberPanel.panel?(node) && !inside?(body, node)
-      end
-    end
-
     # The line stands in for the header it was read from: the date line, the
-    # panel around the name, the member panels beside the post, and copies
-    # of the date above the body.
+    # panel around the name, and copies of the date above the body.
     def replaced(post, subjects)
       placement = post.placement
       header = placement.header if repeats?(placement, post.author, post.date, subjects)
-      [header, author_panel(post.author, post.date, placement.body, subjects), *member_panels(post.node, placement.body),
-       *copies(post.node, post.date, placement.body)].compact
+      [header, author_panel(post.author, post.date, placement.body, subjects), *copies(post.node, post.date, placement.body)].compact
     end
 
     # The member panel beside a post (XenForo's message-user) names the
-    # poster as well when the name is read from the header: Boilerplate
-    # would reduce it to a second line.
-    def member_panels(post, body)
-      post.css("[class]").select do |node|
-        MemberPanel.panel?(node) && !quoted?(node) && !inside?(node, body) && !inside?(body, node)
+    # poster again; each is marked with the post it stands beside.
+    def mark_member_panels(posts)
+      panels = @body.css(PANEL_CANDIDATES).select { |node| MemberPanel.panel?(node) }
+      return if panels.empty?
+
+      panel_keys = panels.map { |panel| Dom.key(panel) }.to_set
+      posts = posts.reject { |post| in_panel?(post, panel_keys) }
+      numbers = {}
+      posts.each_with_index do |post, index|
+        post.placement.body[POST] = [index, href(post.author)].compact.join(" ")
+        numbers[Dom.key(post.node)] = index.to_s
       end
+      rows = rows(posts, numbers)
+      kinds = posts.flat_map { |post| post_kinds(post.node) }.to_set
+      taken = taken(posts)
+      owners = {}
+      column_keys = {}
+      columns = {}
+      holds = {}
+      panels.each do |panel|
+        panel[PANEL] = panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds) || ""
+      end
+    end
+
+    def panel_number(panel, numbers, rows, kinds, owners, taken, column_keys, columns, holds)
+      return if quote?(panel)
+
+      number = owner(panel, numbers, rows, kinds, owners)
+      return unless number
+
+      column = column(panel, taken, column_keys, columns)
+      return number if Dom.key(column) == Dom.key(panel)
+
+      held = (holds[Dom.key(column)] ||= column_of(column))
+      return if held.quotes.any? { |quote| !inside?(quote, panel) }
+
+      alone_in?(panel, held) ? number : "#{number}#{MORE}"
+    end
+
+    Column = Struct.new(:chars, :shown, :parts, :quotes)
+
+    def quote?(node)
+      QUOTE_TAGS.include?(node.name) || node["role"].to_s.split.include?("blockquote") || Dom.signature(node).match?(QUOTE)
+    end
+
+    def taken(posts)
+      posts.each_with_object(Set.new) do |post, keys|
+        [post.date, post.placement.body].each do |node|
+          node = node.parent while node&.element? && keys.add?(Dom.key(node))
+        end
+      end
+    end
+
+    def column(panel, taken, column_keys, columns)
+      passed = []
+      node = panel
+      until (key = column_keys[Dom.key(node)])
+        passed << Dom.key(node)
+        parent = node.parent
+        if parent.nil? || !parent.element? || taken.include?(Dom.key(parent))
+          key = Dom.key(node)
+          columns[key] = node
+          break
+        end
+        node = parent
+      end
+      passed.each { |passed_key| column_keys[passed_key] = key }
+      columns[key]
+    end
+
+    def column_of(node)
+      quotes = node.css(QUOTE_PARTS).select { |candidate| quote?(candidate) }
+      Column.new(Dom.char_count(node.content), shown(node), node.css(REPLY_PARTS).size, quotes)
+    end
+
+    def shown(node)
+      node.css(SHOWN_PARTS).size + (SHOWN.include?(node.name) ? 1 : 0)
+    end
+
+    def alone_in?(panel, column)
+      Dom.char_count(panel.content) == column.chars && shown(panel) == column.shown &&
+        panel.css(REPLY_PARTS).size == column.parts
+    end
+
+    def in_panel?(post, panel_keys)
+      node = post.placement.body
+      until Dom.key(node) == Dom.key(post.node)
+        return true if panel_keys.include?(Dom.key(node))
+
+        node = node.parent
+      end
+      panel_keys.include?(Dom.key(node))
+    end
+
+    def rows(posts, numbers)
+      posts.each_with_object({}) do |post, rows|
+        post.node.ancestors.each do |node|
+          break unless node.element?
+
+          key = Dom.key(node)
+          break if rows.key?(key) && rows[key].nil?
+
+          rows[key] = rows.key?(key) ? nil : numbers[Dom.key(post.node)]
+        end
+      end
+    end
+
+    def owner(panel, numbers, rows, kinds, owners)
+      passed = []
+      found = [nil, false, false]
+      node = panel.parent
+      while node&.element?
+        key = Dom.key(node)
+        if owners.key?(key)
+          found = owners[key]
+          break
+        end
+        if numbers.key?(key) || rows.key?(key)
+          found = [numbers[key] || rows[key], numbers.key?(key), false]
+          owners[key] = found
+          break
+        end
+        if quote?(node)
+          found = [nil, false, false]
+          owners[key] = found
+          break
+        end
+
+        passed << [key, post_kind?(node, kinds)]
+        node = node.parent
+      end
+      number, in_post, reply = found
+      passed.reverse_each do |key, kind|
+        reply ||= kind
+        owners[key] = [number, in_post, reply]
+      end
+      number unless in_post && reply
+    end
+
+    def post_kinds(node)
+      kinds = node["class"].to_s.split.map { |token| [node.name, token] }
+      stem = id_stem(node)
+      stem ? kinds << [node.name, stem] : kinds
+    end
+
+    def post_kind?(node, kinds)
+      return true if node["class"].to_s.split.any? { |token| kinds.include?([node.name, token]) }
+
+      stem = id_stem(node)
+      !stem.nil? && kinds.include?([node.name, stem])
+    end
+
+    def id_stem(node)
+      id = node["id"].to_s
+      "##{id.gsub(/\d+/, '')}" if id.match?(/\d/)
+    end
+
+    def href(author)
+      source = name_source(author) || author
+      link = source if source.name == "a" && source.key?("href")
+      link ||= Dom.ancestors_named(source, "a").find { |node| node.key?("href") }
+      link ||= source.css("a[href]").find { |candidate| !Dom.text(candidate).empty? }
+      link && link["href"]
     end
 
     # The names before the date, nearest first: a thread's header reads
@@ -295,10 +600,13 @@ module Nokodown
     end
 
     def name(author)
-      source = author.at_css("[itemprop~=name]") if author["itemprop"].to_s.split.include?("author")
-      source ||= author.css("a[href]").find { |link| !Dom.text(link).empty? }
-      text = Dom.text(source || author).sub(BY, "")
+      text = Dom.text(name_source(author) || author).sub(BY, "")
       text unless text.empty? || text.length > MAX_NAME || label?(text)
+    end
+
+    def name_source(author)
+      source = author.at_css("[itemprop~=name]") if author["itemprop"].to_s.split.include?("author")
+      source || author.css("a[href]").find { |link| !Dom.text(link).empty? }
     end
 
     # The Pruner would strip a label ("Loading", "Share") from the line,

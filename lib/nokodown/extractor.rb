@@ -48,6 +48,7 @@ module Nokodown
     # settles the result it is kept; otherwise the whole content is rendered,
     # so a page costs at most one short render and a whole one.
     def content(nodes, mode, urls, metadata)
+      nodes = PostAttribution.finish(nodes, urls) unless mode == :full
       redundant = redundant_images(nodes, mode, urls)
       budget = @max_length && [@max_length * 2, MIN_BUDGET].max
       blocks, settled = render(nodes, mode, urls, redundant, metadata, budget)

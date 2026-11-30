@@ -20,6 +20,9 @@ module Nokodown
     # letter folds to these, so it answers as downcasing first would.
     BUTTON_WORD = /btn|button|cta/i.freeze
     LINK_STYLED_BUTTON = /\A(?:btn|button)-link\z/.freeze
+    PANEL_LINE = "descendant::*[@#{PostAttribution::REPEAT}][1]"
+    OTHER_BREAKER = "descendant::*[#{Dom::PARAGRAPH_BREAKERS.map { |name| "self::#{name}" }.join(' or ')}]" \
+                    "[not(@#{PostAttribution::REPEAT})][1]"
     # XPath finds a list of tags faster than CSS.
     CALL_TO_ACTION_HOLDERS = ".//a|.//span|.//div|.//p"
     # Tables not inside another table. Listing what is under every table
@@ -177,11 +180,16 @@ module Nokodown
       ["form, fieldset", "table", "ul", "div"].each do |selector|
         root.css(selector).to_a.reverse_each do |node|
           next if paragraph_keys.include?(Dom.key(node)) || !ContainerCheck.new(node, content_length, paragraph_keys, memo).remove?
+          next if panel_paragraph?(node)
 
           ContainerCheck.forget(memo, node)
           remove(node)
         end
       end
+    end
+
+    def panel_paragraph?(node)
+      node.name == "div" && !node.at_xpath(PANEL_LINE).nil? && node.at_xpath(OTHER_BREAKER).nil?
     end
 
     # A forum's thread is content.

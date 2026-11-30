@@ -30,17 +30,49 @@ module Nokodown
       Dom.signature(node).match?(Patterns::MEMBER_PANEL)
     end
 
-    # A panel with no name, a block of stats, is removed whole. In a post
-    # PostAttribution writes a line for, the panel's line is a second one,
-    # which goes with the header once the content is selected.
     def reduce(panel)
-      name = name(panel)
+      name, source = named(panel)
       if name && !bylined?(panel, name)
         line = line(panel.document, name, date(panel, name))
-        line[PostAttribution::REPLACED] = "" if panel.key?(PostAttribution::REPLACED)
         panel.add_previous_sibling(line)
+        repeats(line, panel, name, source) if panel[PostAttribution::PANEL]
       end
       panel.remove
+    end
+
+    def repeats(line, panel, name, source)
+      number = panel[PostAttribution::PANEL]
+      number = "" if !number.empty? && linked?(panel)
+      href = profile_href(panel, name, source) unless number.empty?
+      line[PostAttribution::REPEAT] = href == false ? "" : [number, href].compact.join(" ")
+    end
+
+    def profile_href(panel, name, source)
+      links = panel.css("a[href]").to_a
+      return if links.empty?
+
+      link = link_around(source, panel)
+      return false if link.nil? && links.any? { |candidate| !Dom.text(candidate).empty? }
+
+      named = links.select { |candidate| Dom.text(candidate).casecmp?(name) }.map { |candidate| candidate["href"] }
+      hrefs = link ? [link["href"]] : links.map { |candidate| candidate["href"] }
+      hrefs = (hrefs + named).uniq
+      hrefs.size == 1 ? hrefs.first : false
+    end
+
+    def linked?(panel)
+      Dom.ancestors_named(panel, "a").any? { |node| node.key?("href") }
+    end
+
+    def link_around(source, panel)
+      key = Dom.key(panel)
+      node = source
+      while node&.element? && Dom.key(node) != key
+        return node if node.name == "a" && node.key?("href")
+
+        node = node.parent
+      end
+      nil
     end
 
     # The post beside the panel may open with a line naming the poster
@@ -52,12 +84,17 @@ module Nokodown
       end
     end
 
-    def name(panel)
+    def named(panel)
       holders = panel.css(HOLDERS).select { |node| name_holder?(node) }
       # A holder around another ("avatar-username" around "username") can
       # hold the name twice, as responsive copies.
       holders.reject! { |holder| holder.css(HOLDERS).any? { |node| name_holder?(node) } }
-      holders.map { |holder| name_text(holder) }.compact.first || link_name(panel)
+      holders.each do |holder|
+        source = first_link(holder) || holder
+        text = name_text(source)
+        return [text, source] if text
+      end
+      link_name(panel)
     end
 
     def name_holder?(node)
@@ -65,8 +102,8 @@ module Nokodown
     end
 
     # A holder may hold the member's badges too; the profile link is the name.
-    def name_text(holder)
-      text = Dom.text(first_link(holder) || holder)
+    def name_text(source)
+      text = Dom.text(source)
       text if text.length.between?(1, MAX_NAME)
     end
 
@@ -76,7 +113,7 @@ module Nokodown
     def link_name(panel)
       link = first_link(panel)
       text = link && Dom.text(link)
-      text if text && text.length <= MAX_NAME && Dom.text(panel).start_with?(text)
+      [text, link] if text && text.length <= MAX_NAME && Dom.text(panel).start_with?(text)
     end
 
     def first_link(node)
