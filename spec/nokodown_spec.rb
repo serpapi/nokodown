@@ -73,6 +73,56 @@ RSpec.describe Nokodown do
       Nokodown.to_markdown(html).should start_with("Photo by Ben Hon for Resy\n\n# The Resy Guide to the Michelin Winners")
     end
 
+    it "drops a line below the title that only repeats it" do
+      body = "<p><b>Fucili d'assalto</b></p><p>#{'The assault rifles of GTA 5 differ in damage, range and fire rate. ' * 3}</p>"
+      html = "<title>Fucili d'assalto</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html).should start_with("# Fucili d'assalto\n\nThe assault rifles")
+    end
+
+    it "keeps a linked line below the title that repeats it" do
+      body = "<p><a href='/news/fucili'>Fucili d'assalto</a></p><p>#{'The assault rifles of GTA 5 differ in damage, range and fire rate. ' * 3}</p>"
+      html = "<title>Fucili d'assalto</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://example.com/")
+              .should start_with("# Fucili d'assalto\n\n[Fucili d'assalto](https://example.com/news/fucili)\n\nThe assault rifles")
+    end
+
+    it "keeps a line below the title that differs from it in case" do
+      body = "<p>git branch -D</p><p>#{'Delete a branch even when it holds commits no other branch has. ' * 3}</p>"
+
+      Nokodown.to_markdown("<title>git branch -d</title><body><article>#{body}</article></body>")
+              .should start_with("# git branch -d\n\ngit branch -D\n\nDelete a branch")
+    end
+
+    it "keeps the site's name heading the content on its home page" do
+      body = "<p>#{'Arcade game with a bouncing ball, cosmic levels and endless runs to beat. ' * 3}</p>"
+      html = "<title>Chickenin Route - Arcade Game</title><body><article><h1>Chickenin Route</h1>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://www.chickenin-route.top/it/").should start_with("# Chickenin Route\n\nArcade game")
+    end
+
+    it "does not head content that has its own heading with a title that only names the site" do
+      body = "<h2>David Hellenius</h2><p>#{'Swedish presenter, comedian and actor, known for his television shows. ' * 3}</p>"
+      html = "<title>Edisonline SK</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://edisonline.sk/catalog/category/person").should start_with("## David Hellenius\n\nSwedish")
+    end
+
+    it "heads content with a title that names the site when the page's H1 is that title" do
+      body = "<h1>Google</h1><h2>About this app</h2><p>#{'Search, browse and get answers on the go. ' * 3}</p>"
+      html = "<title>Google - Apps on Google Play</title><body>#{body}</body>"
+
+      Nokodown.to_markdown(html, url: "https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox")
+              .should start_with("# Google\n\n## About this app")
+    end
+
+    it "heads content with a title that its application-name repeats" do
+      html = '<title>Route 38</title><meta name="application-name" content="Route 38"><main><h2>Stops</h2><p>Central Station, then Riverside.</p></main>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/routes/38").should start_with("# Route 38\n\n## Stops")
+    end
+
     it "accepts nil" do
       Nokodown.extract(nil).markdown.should == ""
     end
@@ -602,6 +652,7 @@ RSpec.describe Nokodown do
     # that turns into a run, and a section label in an outline.
     {
       "a late H1" => ["<title>Flood night</title><article>%<prose>s<h1>Flood night</h1>%<one>s</article>", {}],
+      "a site title over a long opening" => ["<title>Harbor News</title><meta property='og:site_name' content='Harbor News'><main><p>%<long>s</p><h2>Recent</h2>%<one>s</main>", {}],
       "a thumbnail" => ["<article><p><a href='/story'><img src='/photo.jpg'></a> <a href='/story'>Story</a> %<sentence>s</p>%<prose>s<p><img src='/photo.jpg'></p>%<one>s</article>", { title: false }],
       "the excerpt" => ["<body>%<lines>s%<prose>s</body>", { main_content: false, title: false }],
       "a loose list" => ["<head><meta name='description' content='A list'></head><body><ul>%<items>s<li><p>Last</p><p>item</p></li></ul></body>", { main_content: false, title: false }],
