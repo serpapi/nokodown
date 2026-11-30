@@ -431,6 +431,185 @@ RSpec.describe "Markdown conversion" do
       convert('<p><a href="/a b(c">x</a> <a href="/wiki/Ruby_(language)">y</a></p>').should ==
         "[x](https://example.com/a%20b%28c) [y](https://example.com/wiki/Ruby_(language))"
     end
+
+    describe "in the main content" do
+      def extract(html)
+        Nokodown.to_markdown("<body>#{html}</body>", url: "https://example.com/dir/page", title: false)
+      end
+
+      it "writes an address once for links that repeat its text in any case or emphasis, outside code and tables" do
+        posts = %w[Tides Waves Storms].zip(["Ann Lee", "Ann Lee", "<b>ANN</b> LEE"]).map do |name, author|
+          %(<h2>#{name}</h2><p>A note on #{name.downcase} from the coast.</p>) +
+            %(<p>By <a href="/team/ann">#{author}</a></p>)
+        end
+        html = "<p><code>[Ann Lee](https://example.com/team/ann)</code></p>#{posts.join}" \
+               '<h2>Contact</h2><p>Write to <a href="/team/ann">our editor</a>.</p>'
+        extract(html).should == "`[Ann Lee](https://example.com/team/ann)`\n\n" \
+                                "## Tides\n\nA note on tides from the coast.\n\n" \
+                                "By [Ann Lee](https://example.com/team/ann)\n\n" \
+                                "## Waves\n\nA note on waves from the coast.\n\nBy Ann Lee\n\n" \
+                                "## Storms\n\nA note on storms from the coast.\n\nBy **ANN** LEE\n\n" \
+                                "## Contact\n\nWrite to [our editor](https://example.com/team/ann)."
+        html = '<p>See <a href="/d">docs</a> first.</p>' \
+               '<ol><li><p>Call:</p><pre><code>x = [docs](https://example.com/d)</code></pre></li></ol>' \
+               '<table><tr><th>Name</th></tr><tr><td><a href="/d">docs</a></td></tr></table>' \
+               '<blockquote><table><tr><th>Name</th></tr><tr><td><a href="/d">docs</a></td></tr></table></blockquote>'
+        extract(html).should == "See [docs](https://example.com/d) first.\n\n" \
+                                "1. Call:\n\n   ```\n   x = [docs](https://example.com/d)\n   ```\n\n" \
+                                "| Name |\n| --- |\n| [docs](https://example.com/d) |\n\n" \
+                                "> | Name |\n> | --- |\n> | [docs](https://example.com/d) |"
+      end
+
+      it "keeps the links of a text the page links to another address" do
+        tools = [%w[Cursor cursor.com], %w[Zed zed.dev], ["Cursor Agent", "cursor.com"]].map do |name, site|
+          %(<h2>#{name}</h2><p>An editor named #{name}.</p>) +
+            %(<p><a href="https://#{site}">Official site</a></p>)
+        end
+        extract(tools.join).should == "## Cursor\n\nAn editor named Cursor.\n\n" \
+                                      "[Official site](https://cursor.com)\n\n" \
+                                      "## Zed\n\nAn editor named Zed.\n\n[Official site](https://zed.dev)\n\n" \
+                                      "## Cursor Agent\n\nAn editor named Cursor Agent.\n\n" \
+                                      "[Official site](https://cursor.com)"
+        html = '<p>Use <a href="/api#method"><code>debug()</code></a>, ' \
+               'call <a href="/api#method"><code>debug()</code></a> ' \
+               'or <a href="/api#function"><code>debug()</code></a>.</p>'
+        extract(html).should == "Use [`debug()`](https://example.com/api#method), " \
+                                "call [`debug()`](https://example.com/api#method) " \
+                                "or [`debug()`](https://example.com/api#function)."
+        extract('<video controls src="/a.mp4"></video><p>Again:</p><video controls src="/a.mp4"></video>').should ==
+          "[Video](https://example.com/a.mp4)\n\nAgain:\n\n[Video](https://example.com/a.mp4)"
+        html = '<p>Markdown: <a href="/md#u"><code>\_</code></a>, again <a href="/md#u"><code>\_</code></a>.</p>' \
+               '<p>LaTeX: <a href="/tex#u"><code>\_</code></a>.</p>'
+        extract(html).scan("](https://example.com/md#u)").size.should == 2
+        html = '<p>See <a href="/g">Glossary</a>.</p><blockquote><table>' \
+               '<caption>From the <a href="/g">Glossary</a></caption>' \
+               '<tr><th>Type</th></tr><tr><td>Float</td></tr></table></blockquote>'
+        extract(html).should start_with("See [Glossary](https://example.com/g).\n\n" \
+                                        "> From the [Glossary](https://example.com/g)\n")
+        html = '<p>See <a href="/s">the guide</a>.</p>' \
+               '<figure><table><tr><td>Linux</td><td>See <a href="/s">the guide</a>.</td></tr>' \
+               '<tr><td>Windows</td><td>Run it.</td></tr></table>' \
+               '<figcaption>From <a href="/s">the guide</a>.</figcaption></figure>'
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 3
+        html = %(<p>See <a href="/s">the guide</a>.</p>\n<figure><figcaption><a href="/s">Part one</p>\n) +
+               %(<p>the guide</a>.</figcaption></figure>)
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 2
+        figures = %w[a b].map do |name|
+          %(<div class="figure"><img src="/#{name}.png">) +
+            %(<div class="legend">From <a href="/s">the guide</a>.</div></div>)
+        end
+        extract(figures.join).scan("[the guide](https://example.com/s)").size.should == 2
+        figures = %w[a b].map do |name|
+          %(<div class="imageblock"><img src="/#{name}.png">) +
+            %(<div class="title">By <a href="/s">the guide</a>.</div></div>)
+        end
+        extract(figures.join).scan("[the guide](https://example.com/s)").size.should == 2
+        html = '<p>See <a href="/s">the guide</a>.</p>' \
+               '<figure><figcaption>Table 1, from <a href="/s">the guide</a>.</figcaption><img src="/t.png"></figure>'
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 2
+        captions = %w[a b].map do |name|
+          %(<div class="wp-caption"><img src="/#{name}.png">) +
+            %(<p class="wp-caption-text">From <a href="/s">the guide</a></p></div>)
+        end
+        extract(captions.join).scan("[the guide](https://example.com/s)").size.should == 2
+        html = '<p>See <a href="/s">the guide</a>.</p><p class="MsoCaption">From <a href="/s">the guide</a>.</p>' \
+               '<p><a class="section_caption" href="/s">the guide</a></p>'
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 3
+        html = '<p>See <a href="/s">the guide</a>.</p><a href="/s"><figure><img src="/g.png">' \
+               '<figcaption>The guide</figcaption></figure></a>'
+        extract(html).scan("](https://example.com/s)").size.should == 2
+        card = '<a href="/s"><div>The guide</div><div>Second edition.</div></a>'
+        html = "<table><tr><td>#{card}<p>Further reading.</p>#{card}</td></tr></table>"
+        extract(html).scan("[The guide]").size.should == 2
+        html = '<table><tr><td><main>Read <a href="/s">the guide</a>, then <a href="/s">the guide</a>.</main>' \
+               "</td></tr></table>"
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 2
+        sentence = "A sentence long enough to make the caption the main content of the page. " * 4
+        html = %(<table><caption><p>#{sentence}From <a href="/s">the guide</a>. ) +
+               %(#{sentence}By <a href="/s">the guide</a>.</p></caption>) +
+               "<tr><th>Year</th></tr><tr><td>2024</td></tr></table>"
+        extract(html).scan("[the guide](https://example.com/s)").size.should == 2
+        html = '<p>A study found it (<a href="/s5">5</a>).</p>' \
+               '<h2>Plan meals</h2><p>Planning helps (<a href="/s5">5</a>).</p>'
+        extract(html).scan("[5](https://example.com/s5)").size.should == 2
+        titled = %w[listingblock exampleblock paragraph].map do |name|
+          %(<div class="#{name}"><div class="title">Adapted from <a href="/s">the guide</a></div>) +
+            %(<div class="content"><pre><code>[1, 2].first</code></pre></div></div>)
+        end
+        titled << '<details><summary class="title">Notes from <a href="/s">the guide</a></summary>' \
+                  "<p>Slices.</p></details>"
+        extract(titled.join).scan("[the guide](https://example.com/s)").size.should == 4
+        lines = %w[lower upper].map do |name|
+          %(<div class="line"><a class="code" href="/s#abi">LLVM_ABI</a> std::string #{name}() const;</div>)
+        end
+        html = %(<div class="fragment">#{lines.join}</div><div class="code">#{lines.join}</div>)
+        extract(html).scan("[LLVM_ABI](https://example.com/s#abi)").size.should == 4
+        html = '<h3 class="fn">entryInfoList(<a href="/s#f">QDir::Filters</a> filters)</h3><p>Returns the entries.</p>' \
+               '<h3 class="fn">entryInfoList(<a href="/s#f">QDir::Filters</a> filters, int sort)</h3><p>Sorted.</p>' \
+               '<p class="src">last :: <a href="/s#h">HasCallStack</a> =&gt; [a] -&gt; a</p><p>The last element.</p>' \
+               '<p class="src">init :: <a href="/s#h">HasCallStack</a> =&gt; [a] -&gt; [a]</p><p>All but the last.</p>' \
+               '<div class="decl_header">Nat.rec {motive : <a href="/s#n">Nat</a> → Sort u}</div><p>Recursion.</p>' \
+               '<div class="decl_header">Nat.casesOn {motive : <a href="/s#n">Nat</a> → Sort u}</div><p>Cases.</p>'
+        markdown = extract(html)
+        markdown.scan("[QDir::Filters](https://example.com/s#f)").size.should == 2
+        markdown.scan("[HasCallStack](https://example.com/s#h)").size.should == 2
+        markdown.scan("[Nat](https://example.com/s#n)").size.should == 2
+        signatures = %w[code-header sig member-signature tsd-signature].map do |name|
+          %(<div class="#{name}">get(<a href="/s#field">TemporalField</a> field)</div><p>Gets the value.</p>)
+        end
+        extract(signatures.join * 2).scan("[TemporalField](https://example.com/s#field)").size.should == 8
+        cards = %w[ai ai agency].map { |path| %(<a href="/#{path}"><p>On-Demand</p><p>#{path}</p></a>) }.join
+        extract(cards).scan("[On-Demand]").size.should == 3
+      end
+
+      it "keeps every link of content holding an image, whose captions name it whatever their markup" do
+        html = '<p>Inspect snapshots with <a href="/man">qemu-img(1)</a>.</p><ul><li><p>List them:</p>' \
+               '<div class="imageblock"><img src="/snap.png" alt="Snapshot"><div class="title">Figure 1. Use ' \
+               '<a href="/man">qemu-img(1)</a> to examine snapshots</div></div></li></ul>'
+        extract(html).scan("[qemu-img(1)](https://example.com/man)").size.should == 2
+        Nokodown.to_markdown("<body>#{html}</body>", url: "https://example.com/dir/page", title: false, images: false)
+          .scan("[qemu-img(1)](https://example.com/man)").size.should == 2
+      end
+
+      it "keeps the link of a repeat whose text alone would read otherwise" do
+        line = '<p>Tags: <a href="/t/ml">ML</a> <a href="/t/ds">Data</a>; ' \
+               'by <a href="/u/a">Ann</a><a href="/u/b">Bob</a>, Wow!<a href="/y">Yahoo</a>, ' \
+               '[2]<a href="/p">(page 4)</a>, <a href="/u/a">Ann</a>January, <a href="/n">[1]</a> and ' \
+               '<b><a href="/u/b">Bob</a></b><i>x</i>, ' \
+               '<i><a href="/f">Film</a></i><sup><a href="/c/4">[4]</a></sup></p>'
+        extract("<h2>A</h2>#{line}<h2>B</h2>#{line}").should end_with(
+          "## B\n\nTags: [ML](https://example.com/t/ml) [Data](https://example.com/t/ds); " \
+          "by [Ann](https://example.com/u/a)[Bob](https://example.com/u/b), Wow\\![Yahoo](https://example.com/y), " \
+          "[2][(page 4)](https://example.com/p), [Ann](https://example.com/u/a)January, " \
+          "[[1]](https://example.com/n) and **[Bob](https://example.com/u/b)***x*, " \
+          "*[Film](https://example.com/f)*[[4]](https://example.com/c/4)"
+        )
+        address = "https://en.wikipedia.org/wiki/Comparison_of_Internet_forum_software"
+        label = "https://en.wikipedia.org/wiki/Compariso … m_software"
+        html = %(<p>Try <a href="#{address}">#{label}</a>.</p>) +
+               %(<blockquote><p><a href="#{address}">#{label}</a></p></blockquote>) +
+               '<p>Mail <a href="/u/1">ann@example.org</a>.</p><p>Or <a href="/u/1">ann@example.org</a>.</p>'
+        extract(html).should == "Try [#{label}](#{address}).\n\n> [#{label}](#{address})\n\n" \
+                                "Mail [ann@example.org](https://example.com/u/1).\n\n" \
+                                "Or [ann@example.org](https://example.com/u/1)."
+        html = '<p><a href="/r/5">&gt;&gt;5</a><br>I agree.</p><p><a href="/r/5">&gt;&gt;5</a><br>Me too.</p>' \
+               '<ul><li><a href="/y">2020.</a> was long</li><li><a href="/y">2020.</a> was the year we moved</li>' \
+               '<li><a href="/s">- Intro</a> to the guide</li><li><a href="/s">- Intro</a> and the rest</li></ul>'
+        extract(html).should == "[>>5](https://example.com/r/5)\nI agree.\n\n" \
+                                "[>>5](https://example.com/r/5)\nMe too.\n\n" \
+                                "- [2020.](https://example.com/y) was long\n" \
+                                "- [2020.](https://example.com/y) was the year we moved\n" \
+                                "- [- Intro](https://example.com/s) to the guide\n" \
+                                "- [- Intro](https://example.com/s) and the rest"
+      end
+
+      it "keeps the link of a repeat that would leave its block as noise" do
+        html = '<p><a href="/r">★★★★☆</a></p><p>The first post.</p>' \
+               '<p><a href="/r">★★★★☆</a></p><p>The second post.</p>'
+        extract(html).should == "[★★★★☆](https://example.com/r)\n\nThe first post.\n\n" \
+                                "[★★★★☆](https://example.com/r)\n\nThe second post."
+      end
+    end
   end
 
   describe "images" do
