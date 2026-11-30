@@ -32,6 +32,7 @@ module Nokodown
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
     MIN_INDEX_LENGTH = 80
     MIN_LEFT = 200
+    SENTENCE_TEXT = 20
     MAX_LABEL = 40
     # A CJK character says about as much as a short word.
     WIDE = /[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]/.freeze
@@ -227,6 +228,7 @@ module Nokodown
     # split the cluster around it ("Posted in News | Tagged a, b | Comment")
     # and leave pieces of it behind.
     def remove_link_clusters(root)
+      @sentence_text = {}
       clusters = root.css(CLUSTER_CONTAINERS).select { |node| link_cluster?(node) && !in_data_table?(node) }
       # Removal can only start at one of these, so none means nothing to remove.
       unless clusters.empty?
@@ -266,7 +268,7 @@ module Nokodown
         link_holder(link, root, link_counts) if @urls.current_page?(link["href"])
       end
       holders.uniq { |holder| Dom.key(holder) }.select do |holder|
-        holder.name != "p" && menu_entries?(holder) && !in_data_table?(holder, tables)
+        holder.name != "p" && !in_sentence?(holder) && menu_entries?(holder) && !in_data_table?(holder, tables)
       end
     end
 
@@ -348,7 +350,20 @@ module Nokodown
 
       text_length = Dom.text(node).length
       lengths = links.map { |link| Dom.text(link).length }
-      text_length.positive? && lengths.max < 30 && lengths.sum.fdiv(text_length) >= 0.7
+      text_length.positive? && lengths.max < 30 && lengths.sum.fdiv(text_length) >= 0.7 && !in_sentence?(node)
+    end
+
+    # Links that a sentence names ("Become a member by purchasing
+    # <span><a>Standard</a>, <a>Premium</a></span>!") are part of it. The
+    # groups of links in one parent share its text, which is counted once.
+    def in_sentence?(node)
+      parent = node.parent
+      return false if Dom.block?(node) || !parent&.element?
+
+      text = known(@sentence_text, parent) do
+        parent.children.sum { |child| child.text? ? Dom.char_count(child.content) : 0 }
+      end
+      text >= SENTENCE_TEXT
     end
 
     def in_data_table?(node, verdicts = {})
