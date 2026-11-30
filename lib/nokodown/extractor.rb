@@ -38,7 +38,7 @@ module Nokodown
       return result([], metadata, :none) if body.nil?
 
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
-      Preprocessor.new(body, full: !@main_content).call
+      Preprocessor.new(body, full: !@main_content, url: @url).call
       nodes, mode = select_content(body, metadata[:page_type], product_page)
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
@@ -98,12 +98,14 @@ module Nokodown
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it.
-      stats = Boilerplate.new(body).call.stats
+      boilerplate = Boilerplate.new(body).call
+      stats = boilerplate.stats
       if product_page
         ProductReviews.new(body).call
         stats = nil
       end
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
+      boilerplate.reduce_cards(selection.nodes)
       attribution&.write(selection.nodes)
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []

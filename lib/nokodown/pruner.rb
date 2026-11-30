@@ -30,6 +30,7 @@ module Nokodown
     CALL_TO_ACTION_PARTS = "img, picture, h1, h2, h3, h4, h5, h6, table, ul, ol, p"
     HELD = "data-nokodown-held"
     SPARED = "data-nokodown-spared"
+    DROPPED = "data-nokodown-dropped"
     LEFT_OUT = "[#{PostAttribution::OWN}], [#{HELD}], [#{SPARED}]"
     # Inside these a button is a title, a term or a footnote marker.
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
@@ -46,6 +47,7 @@ module Nokodown
       @lines = {}
       @aside = {}
       @held = {}
+      @spared = {}
     end
 
     def call
@@ -87,9 +89,12 @@ module Nokodown
 
     private
 
-    def without_own(root)
+    def without_own(root, kept = nil)
       own = {}
-      root.css(LEFT_OUT).each { |node| hold(own, node) if below?(node, root) }
+      keep = kept ? [kept, *kept.ancestors].select(&:element?).map { |node| Dom.key(node) }.to_set : Set.new
+      root.css(LEFT_OUT).each do |node|
+        hold(own, node) if below?(node, root) && !keep.include?(Dom.key(node))
+      end
       yield
     ensure
       release(taken(own), root)
@@ -111,8 +116,12 @@ module Nokodown
       shown&.each(&:unlink)
     end
 
-    def remove_or_spare(node, base_removes)
-      base_removes ? remove(node) : node[SPARED] = ""
+    def with_own(root, &block)
+      gone = {}
+      root.css("[#{DROPPED}]").each { |node| hold(gone, node) if below?(node, root) }
+      with_lines(root, &block)
+    ensure
+      release(taken(gone), root) if gone
     end
 
     def set_aside(root, *values)
@@ -124,6 +133,7 @@ module Nokodown
 
     def removed_without_own(root, *values)
       own = set_aside(root, *values)
+      root.css("[#{SPARED}]").each { |node| hold(own, node) if below?(node, root) }
       return if own.empty? && @lines.empty?
 
       gone = {}
@@ -158,11 +168,11 @@ module Nokodown
     end
 
     def aside_in(node)
-      return [] if @lines.empty? && @aside.empty? && @held.empty?
+      return [] if @lines.empty? && @aside.empty? && @held.empty? && @spared.empty?
 
       node.xpath("descendant::comment()").to_a.filter_map do |place|
         key = Dom.key(place.parent)
-        [@lines, @aside, @held].flat_map { |store| store.fetch(key, []) }.find { |_, held| held == place }
+        [@lines, @aside, @held, @spared].flat_map { |store| store.fetch(key, []) }.find { |_, held| held == place }
       end
     end
 
@@ -205,12 +215,25 @@ module Nokodown
       return related_links(root, method(:remove)) unless removed
       return if removed.empty?
 
-      with_lines(root) { related_links(root, ->(node) { remove(node) if among?(removed, node) }) }
+      with_own(root) { related_links(root, ->(node) { among?(removed, node) ? remove(node) : drop_spared(node) }) }
       spare(removed, root)
     end
 
     def spare(removed, root)
-      removed.each_value { |nodes| nodes.each { |node| node[SPARED] = "" if below?(node, root) } }
+      removed.each_value do |nodes|
+        nodes.each do |node|
+          next unless below?(node, root)
+
+          node[SPARED] = ""
+          node.css("[#{DROPPED}]").each { |dropped| remove(dropped) }
+        end
+      end
+    end
+
+    def drop_spared(node)
+      return remove(node) if node.key?(SPARED)
+
+      node.css("[#{SPARED}]").each { |spared| remove(spared) }
     end
 
     def related_links(root, act)
@@ -283,10 +306,10 @@ module Nokodown
     # asides holding real prose (side notes) stay.
     def remove_article_furniture(root, content_length)
       root.css("footer").each do |node|
-        furniture(node, content_length) { |total| Dom.text(node).length <= total * 0.5 }
+        furniture(root, node, content_length) { |total| Dom.text(node).length <= total * 0.5 }
       end
       root.css("aside").each do |node|
-        furniture(node, content_length) { |total| Dom.text(node).length < 200 || ContainerCheck.new(node, total, Set.new).remove? }
+        furniture(root, node, content_length) { |total| Dom.text(node).length < 200 || ContainerCheck.new(node, total, Set.new).remove? }
       end
       Dom.elements(root).each do |node|
         next unless node.key?("class") || node.key?("id")
@@ -295,13 +318,17 @@ module Nokodown
       end
     end
 
-    def furniture(node, content_length)
-      unowned = without_own(node) { yield(content_length) }
+    def furniture(root, node, content_length)
+      post = node.ancestors.find { |ancestor| ancestor.element? && Dom.thread_post?(ancestor) }
+      scope = post.nil? ? node : below?(post, root) ? post : root
+      unowned = without_own(scope, node) { yield(content_length) }
       owned = with_lines(node) { yield(@raw_length) }
       if unowned && owned
         remove(node)
       elsif unowned
         node[SPARED] = ""
+      elsif owned
+        node[DROPPED] = ""
       end
     end
 
@@ -311,6 +338,7 @@ module Nokodown
       end
 
       @aside = set_aside(root, PostAttribution::OWN_PANEL)
+      root.css("[#{SPARED}]").each { |node| hold(@spared, node) if below?(node, root) }
       text_before = Dom.text(root).length
       links_before = link_text_length(root)
       remove_suspicious_containers(root, content_length)
@@ -318,6 +346,7 @@ module Nokodown
       @conditional_kept += Dom.text(root).length
       @conditional_removed_links += links_before - link_text_length(root)
       release(taken(@held), root)
+      release(taken(@spared), root)
       release(taken(@aside), root)
     end
 
@@ -394,7 +423,7 @@ module Nokodown
       return link_clusters(root, method(:remove)) unless removed
       return if removed.empty?
 
-      link_clusters(root, ->(node) { remove(node) if among?(removed, node) })
+      with_own(root) { link_clusters(root, ->(node) { among?(removed, node) ? remove(node) : drop_spared(node) }) }
       spare(removed, root)
     end
 

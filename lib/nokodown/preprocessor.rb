@@ -79,6 +79,8 @@ module Nokodown
     # Where script-driven links keep their target when they have no href.
     LINK_TARGETS = %w[data-href data-url data-target-url data-delayed-url data-fallback-url ourl rl-link-href].freeze
 
+    MADE_LINK = /\A [mlwe] \z/.freeze
+
     # Below this many levels under <body>, elements become plain text. Page
     # analysis and rendering recurse once per level, and a thread's stack
     # (Puma serves requests in threads) runs out after a few hundred; real
@@ -98,14 +100,26 @@ module Nokodown
 
     # full: the whole page, or a selection of it, is converted, so only what
     # a reader cannot see goes; forms, buttons, labels and open dialogs stay.
-    def initialize(body, full: false)
+    def initialize(body, full: false, url: nil)
       @body = body
       @full = full
+      @url = url
     end
 
     def call
       place_streamed_segments
-      @body.xpath(".//comment()").to_a.each(&:remove)
+      closers = []
+      @body.xpath(".//comment()").to_a.each do |comment|
+        index = closers.index { |closer| closer == comment }
+        if index
+          closers.delete_at(index)
+        else
+          closer = mark_made_link(comment)
+          closers << closer if closer
+        end
+        comment.remove
+      end
+      mark_board_links
       unwrap_noscript
       @body.css("img").to_a.each { |img| restore_lazy_image(img) }
       restore_picture_sources
@@ -124,6 +138,83 @@ module Nokodown
     end
 
     private
+
+    def mark_board_links
+      @body.css("a.postlink[href]").each do |link|
+        link[MemberPanel::FOREIGN] = "" unless link.key?(MemberPanel::MADE) || link["href"].strip.match?(MemberPanel::SCHEME)
+      end
+      @body.css("a[#{MemberPanel::MADE}='l'][href]").each do |link|
+        link[MemberPanel::BOARD] = "" if own_panel?(link)
+      end
+      folder = board_folder
+      unless folder
+        @body.css("a.postlink-local[href], a.postlink[href], a[#{MemberPanel::MADE}='l'][href]").each do |link|
+          link[MemberPanel::FOREIGN] = "" unless own_panel?(link) || (link["class"].to_s.split.include?("postlink") && link.key?(MemberPanel::MADE))
+        end
+        return
+      end
+
+      host = folder[%r{\A[^/]*}]
+      page = board_folder(fold: false)
+      @body.css("a.postlink-local[href], a[#{MemberPanel::MADE}='l'][href]").each do |link|
+        rest = link["href"].strip.sub(%r{\Ahttps://([^/]*?):443(?=/|\z)}i, 'https://\1').sub(%r{\Ahttp://([^/]*?):80(?=/|\z)}i, 'http://\1')
+        spelled = rest.sub(MemberPanel::SCHEME, "").gsub(/[[:space:]]+/, " ").gsub("/ ", "/")
+        spelled = spelled.sub(%r{\A[^/]*}) { |authority| authority.downcase }
+        shown = Dom.text(link).gsub(/[[:space:]]+/, " ").gsub("/ ", "/")
+        rest = spelled.downcase
+        text = shown.downcase
+        own = own_panel?(link)
+        if (own && link[MemberPanel::MADE] == "l") || (!text.empty? && rest.end_with?("/#{text}") && (own || spelled == "#{page}#{shown}"))
+          link[MemberPanel::BOARD] = ""
+        else
+          link[MemberPanel::FOREIGN] = "" if !own || rest[%r{\A[^/]*}] != host
+        end
+      end
+      @body.css("a.postlink[href]").each do |link|
+        next if link.key?(MemberPanel::MADE) || link.key?(MemberPanel::FOREIGN)
+
+        rest = link["href"].strip.sub(%r{\Ahttps://([^/]*?):443(?=/|\z)}i, 'https://\1').sub(%r{\Ahttp://([^/]*?):80(?=/|\z)}i, 'http://\1')
+        spelled = rest.sub(MemberPanel::SCHEME, "").sub(%r{\A[^/]*}) { |authority| authority.downcase }
+        link[MemberPanel::FOREIGN] = "" if spelled[%r{\A[^/]*}] != host || (spelled != "#{page}#{Dom.text(link)}" && !own_panel?(link))
+      end
+    end
+
+    def own_panel?(link)
+      node = link.parent
+      while node&.element?
+        if node["class"].to_s.split.include?("postprofile")
+          return true if node.name == "dl" || MemberPanel.bootlike_panel?(node)
+        end
+
+        node = node.parent
+      end
+      false
+    end
+
+    def board_folder(fold: true)
+      uri = URI.parse(@url.to_s.strip)
+      return unless uri.host && uri.path
+
+      host = (uri.port && uri.port != uri.default_port ? "#{uri.host}:#{uri.port}" : uri.host).downcase
+      folder = "#{host}#{uri.path.sub(%r{[^/]*\z}, '')}"
+      folder = folder.downcase if fold
+      folder.end_with?("/") ? folder : "#{folder}/"
+    rescue URI::Error, ArgumentError
+      nil
+    end
+
+    def mark_made_link(comment)
+      return nil unless comment.content.match?(MADE_LINK)
+
+      link = comment.next_sibling
+      return nil unless link&.element? && link.name == "a"
+
+      after = link.next_sibling
+      return nil unless after&.comment? && after.content == comment.content
+
+      link[MemberPanel::MADE] = comment.content.strip
+      after
+    end
 
     # Slots are found by id in a hash: an id put into a selector can break it
     # ("S:1']"). A slot inside a fallback removed for an earlier segment is gone.

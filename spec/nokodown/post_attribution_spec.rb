@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
 RSpec.describe Nokodown::PostAttribution do
-  def thread(posts, head: '<meta name="generator" content="XenForo">')
+  def thread(posts, head: '<meta name="generator" content="XenForo">', url: "https://example.com/threads/starter")
     Nokodown.to_markdown(
       "<html><head>#{head}<title>Sourdough starter smells like acetone</title></head><body>" \
       "<nav><a href='/'>Forums</a> <a href='/baking'>Baking</a></nav><main><h1>Sourdough starter smells like acetone</h1>" \
       "<div class='posts'>#{posts.join}</div></main></body></html>",
-      url: "https://example.com/threads/starter"
+      url: url
     )
   end
 
@@ -233,6 +233,140 @@ RSpec.describe Nokodown::PostAttribution do
     end
   end
 
+  it "writes one line where a member panel's field outweighs the posts" do
+    about = "I maintain the regional test kitchen and the technical archive for fermentation measurements. " * 8
+    body = "The starter doubled in volume overnight after its second feeding. I used the original flour and a clean jar."
+    posts = [["wren", 3, about], ["basil", 4, nil], ["iris", 5, nil]].map do |name, day, field|
+      extra = field ? "<dd class='profile-custom-field profile-about_me'><strong>About me:</strong> #{field}</dd>" : ""
+      "<div id='p#{day}' class='post has-profile bg1'><div class='inner'><dl class='postprofile' id='profile#{day}'>" \
+        "<dt class='no-profile-rank no-avatar'><strong><span class='username'>#{name}</span></strong></dt>" \
+        "<dd class='profile-posts'><strong>Posts:</strong> 6#{day}</dd>" \
+        "<dd class='profile-joined'><strong>Joined:</strong> Mon Mar 05, 2018 12:08 am</dd>#{extra}</dl>" \
+        "<div class='postbody'><div id='post_content#{day}'><h3><a href='#p#{day}'>Re: Starter</a></h3>" \
+        "<p class='author'><span class='responsive-hide'>by <strong><span class='username'>#{name}</span></strong> &raquo; </span>" \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{name} watched. #{body}</div></div></div></div></div>"
+    end
+    markdown = thread(posts, head: '<meta name="generator" content="phpBB">')
+
+    markdown.should include("**wren** · May 3, 2024\n\nwren watched. #{body}")
+    markdown.should_not include("About me")
+    markdown.scan(/\*\*(?:wren|basil|iris)\*\*/).size.should == 3
+
+    review = "Fern serves as the laboratory safety reviewer for this thread. She checked the calibration log, inspected the seals, " \
+             "and compared the signed readings with the stored measurements before approving the report. For any questions about " \
+             "the review, contact the laboratory coordinator and include the test number."
+    html = '<!doctype html><meta name="generator" content="XenForo"><main><ol><li class="reply-row"><article class="message"><header>' \
+           '<a class="username" href="/members/0">Wren</a> <time datetime="2024-05-03">May 3, 2024</time></header><p>The starter doubled.</p>' \
+           '</article></li><li class="reply-row"><article class="message"><header><a class="username" href="/members/5">Fern</a> ' \
+           '<time datetime="2024-05-04">May 4, 2024</time></header><p>A second reading confirmed the result.</p></article>' \
+           "<div class=\"message-user editor\"><a class=\"username\" href=\"/members/5\">Fern</a><p>#{review} " \
+           '<a href="/files/5.pdf">Signed calibration report</a>.</p></div></li></ol></main>'
+    markdown = Nokodown.extract(html, url: "https://example.com/threads/starter").markdown
+    markdown.should include(review)
+    markdown.should include("[Signed calibration report](https://example.com/files/5.pdf)")
+  end
+
+  it "writes one line where a style's rule stands between the member panel and the post's line" do
+    body = "The starter doubled in volume overnight after its second feeding. I used the original flour and a clean jar."
+    ["", "<div class='profile-custom-field profile-time_zone d-none d-md-block'><strong>Time zone:</strong> UTC+03:00</div>",
+     "<div class='btn-group dropdown float-end float-md-none mt-2'><button type='button' class='btn btn-secondary dropdown-toggle' data-bs-toggle='dropdown' aria-expanded='false'>Contact</button>" \
+       "<ul class='dropdown-menu dropdown-menu-start dropdown-contents p-1'><li><a class='dropdown-item' href='https://lab.example/hours'>" \
+       "<span class='office_time-icon'><i class='fa fa-comments fa-fw'></i> Office hours (UTC+3)</span></a></li></ul></div>",
+     "<div class='btn-group dropdown float-end float-md-none mt-2'><button type='button' class='btn btn-secondary dropdown-toggle show' data-bs-toggle='dropdown' aria-expanded='true'>Contact</button>" \
+       "<ul class='dropdown-menu dropdown-menu-start dropdown-contents p-1 show' style='position: absolute; inset: 0px auto auto 0px; margin: 0px; transform: translate(0px, 2px);' " \
+       "data-popper-placement='bottom-start'><li><a class='dropdown-item' href='https://lab.example/hours'>" \
+       "<span class='office_time-icon'><i class='fa fa-comments fa-fw'></i> Office hours (UTC+3)</span></a></li></ul></div>"].each do |field|
+      posts = [["Wren", 3], ["Basil", 4]].map do |name, day|
+        "<div id='p#{day}' class='card mb-2'><div class='card-body p-0'><div class='row m-0'>" \
+          "<div id='profile#{day}' class='postprofile col-lg-3 bg2'><div class='text-center mb-2'><div class='mt-1'>" \
+          "<a href='./memberlist.php?mode=viewprofile&amp;u=7#{day}' class='username'>#{name}</a><br></div></div>#{field}</div>" \
+          "<div class='postbody col-lg-9 p-0'><div class='opacity-50 d-md-none'><hr class='m-0'></div><div id='post_content#{day}'>" \
+          "<div class='postbody-before d-flex'><div><a class='post-title' href='#p#{day}'>Re: Starter</a><br>" \
+          "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div></div>" \
+          "<div class='px-3 py-2'><div class='content pb-2'>#{name} watched. #{body}</div></div></div></div></div></div></div>"
+      end
+      markdown = thread(posts, head: '<meta name="generator" content="phpBB">', url: "https://example.com/forum/viewtopic.php?t=25")
+
+      markdown.should include("**Wren** · May 3, 2024\n\nWren watched. #{body}")
+      markdown.should_not include("Time zone")
+      markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2), field
+    end
+  end
+
+  it "writes one line where bootlike's contact menu holds two profile fields" do
+    entry = lambda do |host, label|
+      "<li><a class='dropdown-item' href='https://#{host}.example/people/wren'><span class='#{host}-icon'><i class='fa fa-comments fa-fw'></i> #{label}</span></a></li>"
+    end
+    posts = [["Wren", 3], ["Basil", 4]].map do |name, day|
+      menu = name == "Wren" ? "<div class='btn-group dropdown float-end mt-2'><button type='button' class='btn btn-secondary dropdown-toggle' data-bs-toggle='dropdown' aria-expanded='false'>Contact</button>" \
+                              "<ul class='dropdown-menu dropdown-menu-start dropdown-contents p-1'>#{entry.call('research', 'Research profile')}#{entry.call('lab', 'Lab profile')}</ul></div>" : ""
+      "<div id='p#{day}' class='card mb-2'><div class='card-body p-0'><div class='row m-0'>" \
+        "<div id='profile#{day}' class='postprofile col-lg-3 bg2'><div class='text-center mb-2'><div class='mt-1'>" \
+        "<strong><span class='username'>#{name}</span></strong><br></div></div>#{menu}</div>" \
+        "<div class='postbody col-lg-9 p-0'><div class='opacity-50 d-md-none'><hr class='m-0'></div><div id='post_content#{day}'>" \
+        "<div class='postbody-before d-flex'><div><a class='post-title' href='#p#{day}'>Re: Starter</a><br>" \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div></div>" \
+        "<div class='px-3 py-2'><div class='content pb-2'>#{name} watched. The starter doubled in volume overnight after its second feeding. " \
+        "I used the original flour and a clean jar, then left it on the kitchen counter until the morning.</div></div></div></div></div></div></div>"
+    end
+    markdown = thread(posts, head: '<meta name="generator" content="phpBB">', url: "https://example.com/forum/viewtopic.php?t=25")
+
+    markdown.should include("**Wren** · May 3, 2024\n\nWren watched.")
+    markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
+  end
+
+  it "writes one line where bootlike's field row holds board-local links" do
+    posts = [["Wren", 3], ["Basil", 4]].map do |name, day|
+      field = name == "Wren" ? "<div class='d-none d-md-block'><strong>Projects:</strong> " \
+                               "<!-- l --><a class='postlink-local' href='https://example.com/forum/profile'>profile</a><!-- l --> " \
+                               "<!-- l --><a class='postlink-local' href='https://example.com/forum/account'>account</a><!-- l --></div>" : ""
+      "<div id='p#{day}' class='card'><div class='card-body'><div class='row'>" \
+        "<div id='profile#{day}' class='postprofile col-md-4'><div><strong><span class='username'>#{name}</span></strong></div>" \
+        "<div class='d-none d-md-block'><strong>Posts:</strong> <a href='./search.php?author_id=7#{day}'>41</a></div>#{field}</div>" \
+        "<div class='postbody'><div class='d-md-none'><hr></div><div id='post_content#{day}'><div class='postbody-before'>" \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div>" \
+        "<div class='content'>#{name} watched. The starter doubled after its second feeding. I used the original flour and a clean jar, " \
+        "then checked it the next morning.</div></div></div></div></div></div>"
+    end
+    markdown = thread(posts, head: '<meta name="generator" content="phpBB">', url: "https://example.com/forum/viewtopic.php?t=25")
+
+    markdown.should include("**Wren** · May 3, 2024\n\nWren watched.")
+    markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
+  end
+
+  it "keeps a co-author's card of bootlike's classes outside bootlike's card body" do
+    card = "<div class='postprofile' id='profile3' aria-label='Co-author' itemprop='author'><div>Co-author <span class='username'>Wren Baker</span></div>" \
+           "<div><div class='dropdown'><button type='button' class='dropdown-toggle'>Contributor actions</button><ul class='dropdown-menu dropdown-contents'>" \
+           "<li><a class='dropdown-item' href='/members/92' itemprop='url'><span class='person-icon'>View forum profile</span></a></li></ul></div></div></div>"
+    html = "<!doctype html><meta name='generator' content='phpBB'><title>Trial results</title><main><div class='row'>#{card}" \
+           "<div class='col postbody'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>We recorded the pressure at dawn and checked the same jar again just before noon.</p></div>" \
+           "<div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div><section class='replies'>" +
+           %w[Fern Kay].map do |name|
+             "<article class='message'><header><a class='username' href='/members/#{name}'>#{name}</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+               "<p>Leave some room in the jar for the next feeding. Mine nearly overflowed by noon.</p></article>"
+           end.join + "</section></main>"
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/threads/starter")
+
+    markdown.should include("**Wren Baker** · May 3, 2024")
+    markdown.scan("**Wren Baker**").size.should eq(2)
+  end
+
+  it "keeps the member panel's line a plain rule parts from the post's line" do
+    ["<hr>", "<div class='d-md-none'><hr></div>", "<div class='postbody'><div class='d-md-none'><hr></div>"].each do |rule|
+      close = rule.start_with?("<div class='postbody'>") ? "</div>" : ""
+      markdown = thread([
+        "<article class='message'><div id='user-info' role='group' aria-label='Original author' itemprop='contributor'>" \
+          "<a class='username' href='/members/73'>Wren Baker</a></div>#{rule}<header><span class='username' data-user-id='72'>Wren Baker</span> " \
+          "<time datetime='2024-05-03'>May 3, 2024</time></header><div class='message-body'><p>#{question}</p></div>#{close}</article>",
+        post("fern", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.scan("**Wren Baker**").size.should eq(2), rule
+      markdown.should include("**Wren Baker** · May 3, 2024\n\n#{question}")
+    end
+  end
+
   it "writes one line where the member panel names the poster in no link beside a linked post count" do
     contact = lambda do |day|
       "<dd class='profile-contact'><strong>Contact:</strong><a href='#' class='dropdown-trigger' title='Contact'><span class='sr-only'>Contact</span></a>" \
@@ -245,6 +379,7 @@ RSpec.describe Nokodown::PostAttribution do
         end.join
       end
     end
+    made = ->(field) { ->(day) { field.call(day).gsub("<a ", "<!-- m --><a ").gsub("</a>", "</a><!-- m -->") } }
     fields = field_set.call([["Code forge", "https://forge.example.net/profile/wren"], ["Community", "https://community.example.net/account/wren"]])
     local = field_set.call([["My gallery", "https://example.com/gallery/profile/wren", "gallery/profile/wren"],
                             ["Member journal", "https://example.com/journal/account/wren", "journal/account/wren"]])
@@ -253,34 +388,270 @@ RSpec.describe Nokodown::PostAttribution do
     long = "https://workshop.example/members/long-community-name/member-resources"
     shortened = field_set.call([["My gallery", "#{long}/profile/ab", "https://workshop.example/members/long-c ... profile/ab"],
                                 ["Member journal", "#{long}/account/ab", "https://workshop.example/members/long-c ... account/ab"]])
+    www = "www.workshop.example/members/long-community-name/member-resources"
+    shortened_www = field_set.call([["My gallery", "http://#{www}/profile/ab", "www.workshop.example/members/long-commu ... profile/ab"],
+                                    ["Member journal", "http://#{www}/account/ab", "www.workshop.example/members/long-commu ... account/ab"]])
     mail = field_set.call([["Workshop", "mailto:account@workshop.example", "account@workshop.example"],
                            ["Society", "mailto:profile@society.example", "profile@society.example"]])
+    long_mail = "workshop-starter-baking-lab-calibrations-reports-2024"
+    mail_shortened = field_set.call([["Workshop", "mailto:#{long_mail}@profile.io", "workshop-starter-baking-lab-calibration ... profile.io", ""],
+                                     ["Society", "mailto:#{long_mail}@account.io", "workshop-starter-baking-lab-calibration ... account.io", ""]])
+    own_mail = field_set.call([["Work email", "mailto:wren@example.com", "wren@example.com", ""]])
+    censored = made.call(field_set.call([["My gallery", "http://www.workshop.example/contributors/member/directory/profile/ab", "www.workshop.example/contributors/hellr ... profile/ab"],
+                                         ["Member journal", "http://www.workshop.example/contributors/member/directory/account/ab", "www.workshop.example/contributors/hellr ... account/ab"]]))
     index = field_set.call([["Home page", "https://example.com/index.php", "index.php", "postlink-local"]])
+    portfolio = field_set.call([["Portfolio", "https://example.com/wren", "wren", "postlink-local"]])
+    local_words = made.call(field_set.call([["Portfolio", "https://example.com/profile", "profile", "postlink-local"],
+                                            ["Journal", "https://example.com/account", "account", "postlink-local"]]))
+    censored_tail = made.call(field_set.call([["Lab", "mailto:#{long_mail}@xrude.co.uk", "workshop-starter-baking-lab-calibration ... profile.co.uk", ""],
+                                              ["Lab", "mailto:#{long_mail}@xmean.co.uk", "workshop-starter-baking-lab-calibration ... account.co.uk", ""]]))
+    censored_words = made.call(field_set.call([["Lab", "mailto:#{long_mail}@xrude.co.uk", "workshop-starter-baking-lab-calibration ... profile withheld.co.uk", ""],
+                                               ["Website", "https://field.example/online/tools/spamfilter/directory/my-profile", "https://field.example/online/tools/link removed ... my-profile"],
+                                               ["Portfolio", "https://example.com/account page", "account page", "postlink-local"]]))
+    censored_href = made.call(field_set.call([["Lab", "https://field.example/aaaaaaaaaaaaaaaa/x/my-profile", "https://field.example/aaaaaaaaaaaaaaaa/ ... my-profile"],
+                                              ["Lab", "https://field.example/aaaaaaaaaaaaaaaa/public-directory/mirror-spamsource", "https://field.example/aaaaaaaaaaaaaaaa/ ... profile withheld"]]))
+    censored_cut = made.call(field_set.call([["Lab", "https://field.example/fermentation/x/ab/my-profile", "https://field.example/fermentation/emba ... my-profile"],
+                                             ["Lab", "https://field.example/fermentation/x/ab/my-account", "https://field.example/fermentation/emba ... my-account"]]))
+    censored_tilde = made.call(field_set.call([["Website", "http://archived profile/~wren-fermentation-notebooks-#{"a" * 24}-research-1", "archived profile/~wren-fermentation- ... research-1"],
+                                               ["Website", "http://archived profile/~wren-fermentation-notebooks-#{"b" * 24}-research-2", "archived profile/~wren-fermentation- ... research-2"]]))
+    censored_word = made.call(field_set.call([["Lab", "https://field.example/labs/experiments/calibrations/xcontraband", "https://field.example/labs/experiments/ ... profile"],
+                                             ["Lab", "https://field.example/labs/photographs/catalogue/xrestricted", "https://field.example/labs/photographs/ ... account"]]))
+    field1 = made.call(lambda do |_day|
+      links = "<a class='postlink-local' href='https://example.com/profile'>profile</a> <a class='postlink-local' href='https://example.com/account'>account</a>"
+      "<dd><strong>Portfolio:</strong> #{links}</dd><dd class='profile-custom-field profile-field1'><strong>Portfolio:</strong> #{links}</dd>"
+    end)
+    dated_fields = lambda do |_day|
+      "<dd class='profile-custom-field profile-time_zone'><strong>Time zone:</strong> UTC+03:00</dd>" \
+        "<dd class='profile-custom-field profile-birthdate'><strong>Birthday:</strong> 12-05-1987</dd>"
+    end
     contacts = lambda do |_day|
       "<dd class='profile-contact'><strong>Contact:</strong><div class='dropdown'><div class='dropdown-contents contact-icons'>" \
         "<a href='https://github.com/wrenbakes' title='GitHub profile'><span class='contact-icon'>GitHub profile</span></a>" \
         "<a href='https://social.example/@wrenbakes' title='Mastodon account'><span class='contact-icon'>Mastodon account</span></a>" \
         "<a href='http://facebook.com/facebook/' title='Facebook'><span class='contact-icon'>Facebook</span></a></div></div></dd>"
     end
-    [["", "wren"], [contact, "wren"], ["", "41"], [fields, "wren"], [local, "wren"], [scripts, "wren"], [shortened, "wren"], [mail, "wren"],
-     [contacts, "wren"], [contacts, "Facebook"], ["", "@wren"], ["", "@ wren"], [index, "index.php"]].each do |extra, first|
-      more = [fields, local, scripts, shortened, mail, contacts].include?(extra) ? " I fed it at the same hour each day, kept it in a clean jar on the kitchen counter, and used the same flour throughout." : ""
+    board_contacts = lambda do |_day|
+      "<dd class='profile-contact'><strong>Contact:</strong><div class='dropdown'><div class='dropdown-contents contact-icons'><div>" \
+        "<a href='/chat/users/wren' title='Chat profile'><span class='contact-icon chat-icon'>Chat profile</span></a>" \
+        "<a href='/directory/members/wren' title='Directory profile'><span class='contact-icon directory-icon'>Directory profile</span></a></div></div></div></dd>"
+    end
+    censored_whole = made.call(field_set.call([["Lab", "https://lab.example/x/batch/calibration/archive/my-profile", "https://lab.example/x/batch/cali ... my-profile"],
+                                               ["Lab", "https://lab.example/calibration/fermentation/records/removed", "https://lab.example/calibration/ferment ... no-account"]]))
+    blanked = made.call(field_set.call([["Lab", "https://lab.example/records/profile", ""], ["Lab", "https://lab.example/records/account", ""]]))
+    trigger = lambda do |_day|
+      "<dd class='profile-contact'><strong>Contact:</strong><a href='#' class='dropdown-trigger' title='Contact profile'><span class='sr-only'>Contact profile</span></a></dd>"
+    end
+    stripped_words = lambda do |day|
+      local_words.call(day).gsub(/<!-- m -->/, "").gsub("class='profile-custom-field'", "class='profile-custom-field profile-portfolio'")
+    end
+    board = "https://example.com/community/fermentation/viewtopic.php?t=25"
+    stripped_deep = ->(day) { stripped_words.call(day).gsub("https://example.com/", "https://example.com/community/fermentation/") }
+    office = lambda do |_day|
+      "<dd class='profile-contact'><strong>Contact:</strong><div class='dropdown'><div class='dropdown-contents contact-icons'>" \
+        "<a href='https://booking.example/wren' title='Office hours (UTC+3)'><span class='contact-icon office_time-icon'>Office hours (UTC+3)</span></a></div></div></dd>"
+    end
+    office_open = lambda do |day|
+      office.call(day).sub("<div class='dropdown'>", "<div class='dropdown-container dropdown-left dropdown-down visible dropdown-visible'><div class='dropdown' style='display: block;'>")
+                      .sub("</div></div></dd>", "</div></div></div></dd>")
+    end
+    office_placed = ->(day) { office_open.call(day).sub("style='display: block;'", "style='display: block; margin-left: -176px;'") }
+    censored_page = lambda do |_day|
+      "<dd><strong>Portfolio:</strong> <!-- l --><a class='postlink-local' href='https://example.com/profile page'>profile page</a><!-- l --></dd>" \
+        "<dd><strong>Journal:</strong> <!-- l --><a class='postlink-local' href='https://example.com/account page'>account page</a><!-- l --></dd>"
+    end
+    numbered = ->(_day) { "<dd class='profile-custom-fieldset profile-field-0'><strong>Portfolio 0:</strong> <!-- l --><a class='postlink-local' href='https://example.com/profile'>profile</a><!-- l --></dd>" }
+    censored_spaces = lambda do |_day|
+      "<dd><strong>Portfolio:</strong> <!-- l --><a class='postlink-local' href='https://example.com/profile  page'>profile  page</a><!-- l --></dd>" \
+        "<dd><strong>Journal:</strong> <!-- l --><a class='postlink-local' href='https://example.com/forum/ view account'> view account</a><!-- l --></dd>"
+    end
+    on_port = ->(day) { stripped_deep.call(day).gsub("https://example.com/", "https://example.com:8443/") }
+    default_port = ->(day) { stripped_deep.call(day).gsub("https://example.com/", "https://example.com:443/") }
+    deep_fields = lambda do |path, other|
+      lambda do |_day|
+        "<dd class='profile-custom-field profile-portfolio'><strong>Portfolio:</strong> <!-- l --><a class='postlink-local' href='https://#{path}/#{other[0]}'>#{other[0]}</a><!-- l --></dd>" \
+          "<dd class='profile-custom-field profile-journal'><strong>Journal:</strong> <!-- l --><a class='postlink-local' href='https://#{path}/#{other[1]}'>#{other[1]}</a><!-- l --></dd>"
+      end
+    end
+    censored_folder = deep_fields.call("example.com/community/culturing", %w[profile account])
+    censored_slash = deep_fields.call("example.com/community/fermentation", ["profile/ guide", "account/ settings"])
+    other_host = deep_fields.call("example.com/community/fermentation", %w[profile account])
+    censored_edges = made.call(field_set.call([["Lab", "https://ext.example/xxxxxxxxxxxxxxx/laboratory/fermentation/public.01.pdf", "https://ext.example/xxxxxxxxxxxxxxx/catalog profile ... office account.01.pdf"],
+                                               ["Lab", "https://ext.example/xxxxxxxxxxxxxxx/laboratory/fermentation/public.02.pdf", "https://ext.example/xxxxxxxxxxxxxxx/catalog profile ... office account.02.pdf"]]))
+    censored_host = made.call(field_set.call([["Project", "https://legacy.example.net/ferments/archive/profile", "https://retiredlaboratoryfermentationar ... ed/profile"],
+                                              ["Project", "https://legacy.example.net/calibration/archive/account", "https://retiredlaboratoryfermentationar ... ed/account"]]))
+    censored_fragment = made.call(field_set.call([["Projects", "https://photo.example.org/galleries/removed/weekly-exhibits/removed#profile", "https://photo.example.org/galleries/cas ... no#profile"],
+                                                  ["Projects", "https://photo.example.org/galleries/removed/previous-exhibits/removed#account", "https://photo.example.org/galleries/cas ... no#account"]]))
+    censored_query = made.call(field_set.call([["Website", "https://photo.example.org/galleries/archive/fermentation-notebooks/archive?profile", "https://photo.example.org/galleries/ret ... ed?profile"],
+                                               ["Project", "https://photo.example.org/galleries/archive/laboratory-logs/archive?account", "https://photo.example.org/galleries/ret ... ed?account"]]))
+    censored_tail_whole = made.call(field_set.call([["Project", "https://legacy.example.net/ferments/archived", "https://retiredlaboratoryfermentationar ... my-profile"],
+                                                    ["Project", "https://legacy.example.net/calibration/archived", "https://retiredlaboratoryfermentationar ... my-account"]]))
+    censored_equals = made.call(field_set.call([["Project", "https://legacy.example.net/ferments/index?archive=profile", "https://retiredlaboratoryfermentationar ... ed=profile"],
+                                                ["Project", "https://legacy.example.net/calibration/index?archive=account", "https://retiredlaboratoryfermentationar ... ed=account"]]))
+    censored_www = lambda do |_day|
+      %w[profile account].map do |word|
+        "<dd class='profile-custom-field profile-project'><strong>Project:</strong> <!-- w --><a class='postlink' href='http://www.legacy.example.net/#{word}s/archived'>" \
+          "www.retiredlaboratoryfermentationarchiv ... my-#{word}</a><!-- w --></dd>"
+      end.join
+    end
+    censored_www_words = ->(day) { censored_www.call(day).gsub("www.retiredlaboratoryfermentationarchiv", "www.[link removed]") }
+    censored_www_prefix = ->(day) { censored_www.call(day).gsub("www.", "web.") }
+    censored_www_host = ->(day) { censored_www.call(day).gsub("http://www.legacy.example.net/", "http://media.test/") }
+    censored_www_ellipsis = ->(day) { censored_www.call(day).gsub(" ... ", " … ") }
+    censored_www_https = ->(day) { censored_www.call(day).gsub("http://www.legacy.example.net/", "https://www.archive.test/") }
+    censored_www_longer = ->(day) { censored_www_https.call(day).gsub(" ... my-", " ... member-") }
+    censored_www_marks = ["……", "⋯", "—", "[cut]"].map { |mark| ->(day) { censored_www.call(day).gsub(" ... ", " #{mark} ") } }
+    office_described = ->(day) { office_open.call(day).sub("contact-icons'>", "contact-icons' aria-labelledby='contact-title'>") }
+    censored_www_short = lambda do |_day|
+      "<dd class='profile-custom-field profile-projects'><strong>Projects:</strong> " +
+        %w[spring autumn].map do |word|
+          "<!-- w --><a class='postlink' href='https://www.archive.test/records/#{word}/archived'>www.fermentationarchivalcatalogueonline ... profile</a><!-- w -->"
+        end.join(" ") + "</dd>"
+    end
+    censored_www_head = ->(day) { censored_www_short.call(day).gsub("fermentationarchivalcatalogueonline ... profile", "old-project ... member-profile") }
+    censored_www_unmarked = ->(day) { censored_www_short.call(day).gsub(" ... profile", "  member-profile") }
+    censored_www_spoken = ->(day) { censored_www_short.call(day).gsub("www.fermentationarchivalcatalogueonline ... profile", "member profile") }
+    censored_https_dash = lambda do |_day|
+      "<dd class='profile-custom-field profile-projects'><strong>Projects:</strong> " +
+        %w[spring autumn].map do |word|
+          "<!-- m --><a class='postlink' href='https://community-baking.example/public/fermentation/#{word}/my-profile'>https://community-baking.example/public — my-profile</a><!-- m -->"
+        end.join(" ") + "</dd>"
+    end
+    board_href = deep_fields.call("example.com/community/fermentation", %w[portfolio archive]).then do |field|
+      ->(day) { field.call(day).sub(">portfolio<", ">profile<").sub(">archive<", ">account<") }
+    end
+    [["", "wren"], [contact, "wren"], ["", "41"], [fields, "wren"], [local, "wren"], [scripts, "wren"], [shortened, "wren"], [shortened_www, "wren"],
+     [mail, "wren"], [mail_shortened, "wren"], [own_mail, "wren@example.com"], [censored, "wren"], [contacts, "wren"], [contacts, "Facebook"],
+     ["", "@wren"], ["", "@ wren"], [index, "index.php"], [portfolio, "wren"], [local_words, "wren"], [local_words, "profile"],
+     [censored_tail, "wren"], [censored_words, "wren"], [dated_fields, "wren"], [censored_href, "wren"], [field1, "wren"], [field1, "profile"], [censored_cut, "wren"], [censored_word, "wren"], [censored_tilde, "wren"],
+     [board_contacts, "wren"], [censored_whole, "wren"], [blanked, "wren"], [trigger, "profile"], [stripped_words, "wren"], [office, "wren"], [office_open, "wren"],
+     [censored_page, "wren"], [stripped_deep, "wren", board], [numbered, "profile"], [censored_spaces, "wren"],
+     [on_port, "wren", board.sub("example.com", "example.com:8443")], [default_port, "wren", board],
+     [stripped_deep, "wren", "https://example.com/community/fermentation/topic/starter.html"], [censored_folder, "wren", board],
+     [censored_slash, "wren", board], [other_host, "wren", board.sub("example.com", "forum.example.com")], [censored_edges, "wren"],
+     [board_href, "wren", board], [board_href, "profile", board], [censored_host, "wren", board], [censored_fragment, "wren"], [censored_query, "wren"],
+     [censored_tail_whole, "wren", board], [censored_tail_whole, "wren"], [censored_equals, "wren", board], [board_href, "profile"],
+     [censored_www, "wren", board], [censored_www, "wren"],
+     [censored_www_words, "wren", board], [censored_www_prefix, "wren"], [censored_www_host, "wren"],
+     [censored_www_ellipsis, "wren"], [censored_www_https, "wren", board], [office_placed, "wren"], [censored_www_longer, "wren"],
+     *censored_www_marks.map { |mark| [mark, "wren"] }, [office_described, "wren"],
+     [censored_www_short, "wren"], [censored_www_head, "wren"], [censored_www_unmarked, "wren"], [censored_https_dash, "wren"], [censored_www_spoken, "wren"]].each do |extra, first, url|
+      more = [fields, local, scripts, shortened, shortened_www, mail, mail_shortened, own_mail, censored, contacts, local_words, censored_tail, censored_words, censored_href, field1, censored_cut, censored_word, censored_tilde,
+              board_contacts, censored_whole, blanked, stripped_words, office, office_open, censored_page, stripped_deep, numbered, censored_spaces, on_port,
+              default_port, censored_folder, censored_slash, other_host, censored_edges, board_href, censored_host, censored_fragment, censored_query,
+              censored_tail_whole, censored_equals, censored_www, censored_www_words, censored_www_prefix, censored_www_host, censored_www_ellipsis,
+              censored_www_https, office_placed, censored_www_longer, *censored_www_marks, office_described,
+              censored_www_short, censored_www_head, censored_www_unmarked, censored_https_dash, censored_www_spoken].include?(extra) ? " I fed it at the same hour each day, kept it in a clean jar on the kitchen counter, and used the same flour throughout." : ""
       posts = [[first, 3, "Starter", question + more], ["basil", 5, "Re: Starter", answer + more]].map do |name, day, subject, body|
         "<div id='p#{day}' class='post has-profile'><div class='inner'>" \
-          "<dl class='postprofile'><dt><strong><span class='username'>#{name}</span></strong></dt>" \
+          "<dl class='postprofile' id='profile#{day}'><dt><strong><span class='username'>#{name}</span></strong></dt>" \
           "<dd class='profile-posts'><strong>Posts:</strong> <a href='./search.php?author_id=#{day}&amp;sr=posts'>41</a></dd>" \
           "#{extra.respond_to?(:call) ? extra.call(day) : extra}</dl>" \
           "<div class='postbody'><h3><a href='#p#{day}'>#{subject}</a></h3>" \
           "<p class='author'>by <strong><span class='username'>#{name}</span></strong> " \
           "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
       end
-      markdown = thread(posts, head: '<meta name="generator" content="phpBB">')
+      markdown = thread(posts, head: '<meta name="generator" content="phpBB">', url: url || "https://example.com/threads/starter")
 
       shown = first.sub(/\A@\s*/, "")
       markdown.should include("**#{shown}** · May 3, 2024\n\n#{question}")
       markdown.should include("**basil** · May 5, 2024\n\n#{answer}")
-      markdown.scan(/\*\*(?:@\s*)?(?:#{shown}|basil)\*\*/).size.should == 2
+      markdown.scan(/\*\*(?:@\s*)?(?:#{shown}|basil)\*\*/).size.should eq(2), "#{extra.respond_to?(:call) ? extra.call(3) : extra} #{first}"
     end
+
+    posts = [["wren", 3, office.call(3), question], ["basil", 5, "", answer]].map do |name, day, extra, body|
+      "<div id='p#{day}' class='post has-profile'><div class='inner'><dl class='postprofile'><dt><a class='username' href='./memberlist.php?u=#{day}'>#{name}</a></dt>#{extra}</dl>" \
+        "<div class='postbody'><h3><a href='#p#{day}'>Starter</a></h3><p class='author'>by <strong><a class='username' href='./memberlist.php?u=#{day}'>#{name}</a></strong> " \
+        "0#{day} May 2024, 12:00</p><div class='content'>#{body}</div></div></div></div>"
+    end
+    thread(posts, head: '<meta name="generator" content="phpBB">').should include("Office hours (UTC+3)")
+
+    posts = [["wren", 3, office.call(3), question], ["basil", 5, "", answer]].map do |name, day, extra, body|
+      "<div id='p#{day}' class='post has-profile'><div class='inner'><dl id='postprofile'><dt><strong><span class='username'>#{name}</span></strong></dt>#{extra}</dl>" \
+        "<div class='postbody'><h3><a href='#p#{day}'>Starter</a></h3><p class='author'>by <strong><span class='username'>#{name}</span></strong> " \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></p><div class='content'>#{body}</div></div></div></div>"
+    end
+    thread(posts, head: '<meta name="generator" content="phpBB">').should include("Office hours (UTC+3)")
+
+    markdown = thread([
+      "<article class='message'><div class='message-user'><a class='username' href='/members/87'>W. Baker</a>" \
+      "<span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></div><div class='article-content'>" \
+      "<header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p><p>#{answer}</p><p>#{question}</p></div></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ])
+    markdown.should include("Office hours 09:00–12:00 UTC")
+
+    markdown = thread([
+      "<article class='message'><dl class='message-user postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt>" \
+      "<dd class='office-hours'><span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></dd></dl>" \
+      "<header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p><p>#{answer}</p></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ])
+    markdown.should include("Office hours 09:00–12:00 UTC")
+
+    markdown = thread([
+      "<article class='message'><dl class='message-user postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt>" \
+      "<dd class='office-hours'><div class='contact-icons'><a href='/schedule'><span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></a></div></dd></dl>" \
+      "<header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p><p>#{answer}</p></article>",
+      post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+    ])
+    markdown.should include("Office hours 09:00–12:00 UTC")
+
+    menu = "<div class='dropdown-contents contact-icons' role='group'><a href='/schedule'><span class='contact-icon office_time-icon'>Office hours 09:00–12:00 UTC</span></a></div>"
+    [menu, "<div class='dropdown' style='display:block' aria-hidden='false'>#{menu}</div>", "<div class='dropdown open' aria-expanded='true'>#{menu}</div>",
+     "<details class='dropdown' open><summary>Contact staff</summary>#{menu}</details>",
+     "<div class='dropdown'><button aria-expanded='false'>Choose department</button><ul role='menu' hidden><li>Fermentation</li></ul>" \
+       "<section aria-label='Published schedule'>#{menu}</section></div>",
+     "<div class='dropdown'><button aria-controls='dept-menu' aria-expanded='false'>Choose department</button><ul id='dept-menu' hidden><li>Fermentation</li></ul>" \
+       "#{menu.sub('<div', '<section').sub(%r{</div>\z}, '</section>')}</div>",
+     "<div class='dropdown'><button aria-controls='hours' aria-expanded='true'>Contact the lab</button>#{menu.sub("role='group'", "id='hours'")}</div>",
+     "<div class='dropdown-container dropdown-left'><a href='#' class='dropdown-trigger'><span class='sr-only'>Contact</span></a>" \
+       "<div class='dropdown' style='display:flex'>#{menu.sub(" role='group'", '')}</div></div>",
+     "<div class='dropdown-container dropdown-left dropdown-visible'><a href='#' class='dropdown-trigger'><span class='sr-only'>Contact</span></a>" \
+       "<div class='dropdown' style='display:flex'>#{menu.sub(" role='group'", '')}</div></div>",
+     "<div class='dropdown-container dropdown-visible'><button aria-expanded='true' aria-controls='hours'>Contact the lab</button>" \
+       "<div class='dropdown' id='hours' style='display:flex'>#{menu.sub(" role='group'", '')}</div></div>"].each do |group|
+      markdown = thread([
+        "<article class='message'><dl class='message-user postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt>" \
+        "<dd class='office-hours'>#{group}</dd></dl>" \
+        "<header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p><p>#{answer}</p></article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+      markdown.should include("Office hours 09:00–12:00 UTC"), group
+    end
+
+    entry = "<a href='/schedule' class='last-cell' title='Office hours 09:00–12:00 UTC'><span class='contact-icon office_time-icon' itemprop='openingHours'>Office hours 09:00–12:00 UTC</span></a>"
+    ["<div class='dropdown-container dropdown-left visible dropdown-visible'><a href='#' class='dropdown-trigger' title='Contact W. Baker'><span class='sr-only'>Contact W. Baker</span></a>" \
+       "<div class='dropdown' style='display:block'><div class='dropdown-contents contact-icons'><div>#{entry}</div></div></div></div>",
+     "<div class='dropdown public-schedule'><button class='dropdown-toggle' type='button' aria-expanded='false'>Contact</button>" \
+       "<ul class='dropdown-menu dropdown-contents' aria-labelledby='schedule-name'><li><a href='/schedule' class='dropdown-item'>" \
+       "<span class='office_time-icon'>Office hours 09:00–12:00 UTC</span></a></li></ul></div>"].each do |group|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main><h2 id='schedule-name'>Public schedule</h2><div class='posts'>" \
+             "<article class='message'><dl class='postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt><dd class='office-hours'>#{group}</dd></dl>" \
+             "<header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p><p>#{answer}</p></article>" \
+             "<article class='message'><header><a class='username' href='/members/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>#{answer}</p></article></div></main></body></html>"
+      Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC"), group
+    end
+
+    group = "<div class='dropdown-container dropdown-left dropdown-down visible dropdown-visible'><a href='#' class='dropdown-trigger' title='Contact W. Baker'><span class='sr-only'>Contact W. Baker</span></a>" \
+            "<div class='dropdown' style='display:block; margin-left:-46px;'><div class='dropdown-contents contact-icons'><div>#{entry}</div></div></div></div>"
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='posts'>" \
+           "<article class='message'><dl class='postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt><dd class='office-hours'>#{group}</dd></dl>" \
+           "<div class='article-content'><header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>#{question}</p><p>#{answer}</p></div></article>" \
+           "<article class='message'><header><a class='username' href='/members/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>#{answer}</p></article></div></main></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
+
+    panel = "<div id='profile87' class='postprofile'><div><a class='username' href='/members/87'>W. Baker</a></div><div class='office-hours'><div class='dropdown public-schedule'>" \
+            "<button class='dropdown-toggle' type='button' aria-expanded='true'>Contact</button><ul class='dropdown-menu dropdown-contents show' aria-hidden='false'><li>" \
+            "<a href='/schedule' class='dropdown-item'><span class='office_time-icon'>Office hours 09:00–12:00 UTC</span></a></li></ul></div></div></div>"
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='posts'>" \
+           "<article class='message'>#{panel}<div class='article-content'><header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>#{question}</p><p>#{answer}</p></div></article>" \
+           "<article class='message'><header><a class='username' href='/members/basil'>basil</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>#{answer}</p></article></div></main></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("Office hours 09:00–12:00 UTC")
   end
 
   it "keeps the member panel's line when its column holds more" do
@@ -749,6 +1120,58 @@ RSpec.describe Nokodown::PostAttribution do
     end
   end
 
+  it "keeps the container of an aside with a member's credit" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message comment'><header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>It doubled up.</p><div><aside><p>We checked the temperature and humidity before the second feeding started. " \
+           "<span class='user-info'><span class='username'>Basil Cunningham</span> cleaned the instruments and calibrated the temperature probe " \
+           "before we started the regular evening measurements.</span></p></aside><p><a href='/reference-control.pdf'>Reference measurements</a></p></div>" \
+           "<aside><p>We mixed the second batch overnight and checked both jars in the morning. The plain starter had doubled and the rye starter " \
+           "was already close to the lid. <a href='/target0.pdf'>Original laboratory report for batch A</a></p></aside></article>" \
+           "<article class='message comment'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>We had the same result using a smaller jar this morning. It is easier to see how much the starter rises when the sides are straight, " \
+           "and the rubber band stayed in place overnight. I washed the jar and marked the new level before feeding both samples again.</p></article>" \
+           "</main></body></html>"
+
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("Basil Cunningham cleaned the instruments")
+    markdown.should include("[Reference measurements](/reference-control.pdf)")
+  end
+
+  it "keeps a post's note after a credited footer" do
+    html = lambda do |title|
+      "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+        "<article class='message'><header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+        "<p>It doubled up.</p><h3>Read more</h3><section><footer><p>" +
+        (1..3).map { |index| "<a href='/chart#{index}.pdf'>Humidity and temperature observations before and after feeding #{index}</a>" }.join(" ") +
+        " <span class='user-info'><a class='username' href='/staff/basil'>Basil Cunningham</a> #{title}</span></p></footer>" \
+        "<p>We observed a level rise after feeding the starter. <a href='/witness.pdf'>Witness statement</a></p></section></article>" \
+        "<article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+        "<p>Leave it room. We observed a level rise after feeding the starter. </p></article></main></body></html>"
+    end
+
+    markdown = Nokodown.to_markdown(html.call("The senior laboratory safety officer and verifier for this session"))
+    markdown.should include("[Witness statement](/witness.pdf)")
+    markdown = Nokodown.to_markdown(html.call("<a href='/qualifications.pdf'>The senior laboratory safety officer and verifier for this session</a>"))
+    markdown.should include("[Witness statement](/witness.pdf)")
+    markdown.should_not include("chart1.pdf")
+  end
+
+  it "keeps a post's note after a footer removed as furniture" do
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
+           "<article class='message'><header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>Initial test.</p><p>Reviewed by <span class='user-info'><a class='username' href='/staff/basil'>Basil Cunningham</a> Records officer</span>.</p>" \
+           "<h3>Read more</h3><section><footer><p><a href='/chart0.pdf'>Overnight humidity and temperature readings for the rye culture</a> " \
+           "<a href='/chart1.pdf'>Reference calibration from the independent sensor</a> <a href='/chart2.pdf'>Initial and final temperatures in the comparison batch</a></p></footer>" \
+           "<p>The reading was confirmed at noon. <a href='/witness.pdf'>Witness statement</a></p></section></article>" \
+           "<article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+           "<p>Please allow room for the next feeding. </p></article></main></body></html>"
+
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("The reading was confirmed at noon. [Witness statement](/witness.pdf)")
+    markdown.should include("**Basil Cunningham**")
+  end
+
   it "keeps a post's files that outweigh the rest without the lines" do
     links = (0..3).map { |index| "<a href='/schedule#{index}.pdf'>#{['Rye starter protocol', 'Feeding timetable', 'Fermentation diary', 'Rye starter protocol'][index]} #{index}</a>" }
     html = "<html><head><meta name='generator' content='XenForo'></head><body><main>" \
@@ -824,28 +1247,134 @@ RSpec.describe Nokodown::PostAttribution do
       markdown.should include("Lab safety officer · [Safety review](/reports/87.pdf)")
       markdown.should include("Sample custodian · [Sample manifest](/reports/89.pdf)")
     end
+
+    roster = lambda do |people|
+      "<ul>#{people.map { |name, id, role, kind| "<li><div class='user-info#{kind}'><a class='username' href='/members/#{id}'>#{name}</a> <span>#{role} · <a href='/reports/#{id}.pdf'>Report #{id}</a></span></div></li>" }.join}</ul>"
+    end
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='reply-row'>" \
+           "#{roster.call([['Wren', 87, 'Lab safety officer', ' reviewer']])}" \
+           "<article class='message'><header><a class='username' href='/members/87'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled. I weighed the jar before and after the second feeding.</p></article>" \
+           "<article class='message'><header><span class='username'>Advertisement</span> <time datetime='2024-05-04'>May 4, 2024</time></header><p>Sponsored content.</p></article></div>" \
+           "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header><p>Leave room in the jar.</p></article>" \
+           "#{roster.call([['Daisy', 187, 'Alternate recorder and steward of the signed instrumentation calibration notes for this laboratory'],
+                           ['Clover', 188, 'Senior international instrumentation and engineering representative, fermentation division'],
+                           ['Iris', 189, 'Custodian of the laboratory sample and certifications for the regional examination board']])}</div></main></body></html>"
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("**Wren** · May 3, 2024\n\nThe starter doubled.")
+    markdown.should include("Lab safety officer · [Report 87](/reports/87.pdf)")
+
+    card = lambda do |name, id, role, kind = ""|
+      "<div class='message-user#{kind}'><a class='username' href='/members/#{id}'>#{name}</a> <span>#{role} · <a href='/files/#{id}.pdf'>Report #{id}</a></span></div>"
+    end
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='reply-row'><article class='message'>" \
+           "<ul><li>#{card.call('Wren', 87, 'Safety officer for the fermentation project')}</li></ul>" \
+           "<header><a class='username' href='/members/87'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled overnight. I marked the height of the mixture before the second feeding and weighed the jar at the same hour the next morning. " \
+           "The other jar rose more slowly on the cooler side of the kitchen. I have attached the signed measurements.</p></article></div>" \
+           "<div class='reply-row'><div class='contributors'>#{card.call('Fern', 89, 'Lab technician')}</div><article class='message'>" \
+           "<header><a class='username' href='/members/89'>Fern</a> <time datetime='2024-05-04'>May 4, 2024</time></header>" \
+           "<p>A second reading confirmed the result. The starter in my jar also reached the mark by noon.</p></article></div>" \
+           "<footer><div class='contributors'>#{card.call('Morgan', 17, 'Records coordinator')}</div></footer></main></body></html>"
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("**Wren** · May 3, 2024\n\nThe starter doubled overnight.")
+    markdown.should include("**Fern** · May 4, 2024\n\nA second reading confirmed the result.")
+
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='reply-row'>" \
+           "<section aria-label='Contributors'><section>#{card.call('Wren', 87, 'Lab safety officer', ' reviewer').sub('message-user', 'user-info')}</section></section>" \
+           "<article class='message'><header><a class='username' href='/members/87'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter doubled. I weighed the jar before and after the second feeding.</p></article>" \
+           "<article class='message'><header><span class='username'>Advertisement</span> <time datetime='2024-05-04'>May 4, 2024</time></header><p>Sponsored content.</p></article></div>" \
+           "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header><p>Leave room in the jar.</p></article>" \
+           "<section aria-label='Contributors'>#{[['Daisy', 187, 'Alternate recorder and steward of the signed instrumentation calibration notes for this laboratory'],
+                                                 ['Clover', 188, 'Senior international instrumentation and engineering representative, fermentation division'],
+                                                 ['Iris', 189, 'Custodian of the laboratory sample and certifications for the regional examination board']].map { |person| "<section>#{card.call(*person).sub('message-user', 'user-info')}</section>" }.join}</section></div></main></body></html>"
+    markdown = Nokodown.to_markdown(html)
+    markdown.should include("**Wren** · May 3, 2024\n\nThe starter doubled.")
+    markdown.should include("Lab safety officer · [Report 87](/files/87.pdf)")
+
+    signer = ->(name, id) { "<div class='message-user'><strong class='username'>#{name}</strong> <span>Project steward · <a href='/record/#{id}.pdf'>Signed review #{id}</a></span></div>" }
+    %w[Iris Fern].each do |member|
+      html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='reply-row'>#{signer.call('Wren', 1)}" \
+             "<article class='message'><header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<p>The electrical current stayed within the specified range throughout this test. We repeated the run the next morning, when an independent " \
+             "observer measured the sealed jar and signed the report. The overnight data are in the original log. Gas production had slowed.#{' The seal held overnight.' if member == 'Fern'}</p></article></div>" \
+             "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-04'>May 4, 2024</time></header>" \
+             "<p>Fern measured the pressure. <a href='/fern-lab.pdf'>Pressure report</a>.</p><aside><div class='user-info'><span class='username'>#{member}</span>" \
+             "<dl><dd class='profile-custom-field profile-time_zone'>Time zone: UTC+03:00 (Arabia Standard Time)</dd></dl></div></aside></article>" \
+             "#{signer.call('Fern', 2)}</div>#{signer.call('Morgan', 3)}</main></body></html>"
+      markdown = Nokodown.to_markdown(html, url: "https://example.com/threads/starter")
+      markdown.should include("**Fern** · May 4, 2024\n\nFern measured the pressure. [Pressure report](https://example.com/fern-lab.pdf)."), member
+      markdown.should include("[Signed review 3](https://example.com/record/3.pdf)")
+    end
+
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><main><div class='reply-row'>" \
+           "<article class='message'><header><a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+           "<p>The starter rose overnight. I fed it with rye flour. At dawn it had doubled in volume. The glass weighed the same. I marked the level in pencil. " \
+           "The seal held overnight. The second sample was colder. It took an extra hour. I recorded the temperature. The measurements agreed. The starter was ready.</p></article></div>" \
+           "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-04'>May 4, 2024</time></header>" \
+           "<p>The instrument ran for twenty minutes. Here is my report. <a href='/fern-lab.pdf'>Pressure report</a>.</p><aside><div class='postprofile'><div class='username'>Fern</div>" \
+           "<div class='profile-custom-field profile-time_zone'>Time zone: UTC+03:00 (Arabia Standard Time)</div></div></aside></article>" \
+           "<div class='message-user'><strong class='username'>Fern</strong> </div></div><div class='message-user'><strong class='username'>Morgan</strong> </div></main></body></html>"
+    Nokodown.to_markdown(html, url: "https://example.com/threads/starter").should include("[Pressure report](https://example.com/fern-lab.pdf)")
+    [html.sub("<div class='postprofile'>", "<div id='profile72' class='postprofile'>"),
+     html.sub("<div class='postprofile'><div class='username'>Fern</div>", "<dl class='postprofile'><dt class='username'>Fern</dt>")
+         .sub("<div class='profile-custom-field profile-time_zone'>Time zone: UTC+03:00 (Arabia Standard Time)</div></div>",
+              "<dd class='profile-custom-field profile-time_zone'>Time zone: UTC+03:00 (Arabia Standard Time)</dd></dl>")].each do |variant|
+      Nokodown.to_markdown(variant, url: "https://example.com/threads/starter").should include("[Pressure report](https://example.com/fern-lab.pdf)")
+    end
   end
 
   it "keeps a member card above a post that names the poster in its role" do
     [["Aster", "Wren’s lab safety officer", "", "div"], ["Wren", "Lab safety officer", "", "div"], ["Wren", "Lab safety officer", " featured", "div"],
-     ["Wren", "Lab safety officer", "", "section"], ["Wren", "Lab safety officer", "", "li"], ["Wren", "Lab safety officer", "", "slot"]].each do |first, role, extra, tag|
+     ["Wren", "Lab safety officer", "", "section"], ["Wren", "Lab safety officer", "", "li"], ["Wren", "Lab safety officer", "", "slot"],
+     ["Wren", "Lab safety officer", "", "badge"], ["Wren", "Lab safety officer", "", "deep"],
+     ["Wren", "Lab safety officer", "", "lead-badge"], ["Wren", "Lab safety officer", "", "lead-caption"],
+     ["Wren", "Lab safety officer", "", "shell"], ["Wren", "Lab safety officer", "", "badged-levels"],
+     ["Wren", "Lab safety officer", "", "linked-levels"], ["Wren", "Lab safety officer", "", "span-levels"],
+     ["Wren", "Lab safety officer", "", "caption-levels"], ["Wren", "Lab safety officer", "", "badge-levels"],
+     ["Wren", "Lab safety officer", "", "two-part-levels"], ["Wren", "Lab safety officer", "", "break-levels"],
+     ["Wren", "Lab safety officer", "", "boxed-levels"], ["Wren", "Lab safety officer", "", "picture-levels"],
+     ["Wren", "Lab safety officer", "", "mark-levels"], ["Wren", "Lab safety officer", "", "label-levels"]].each do |first, role, extra, tag|
       cards = [[first, role, "Safety review"], ["Moss", "Instrumentation engineer", "Instrument calibration"],
                ["Lark", "Sample custodian", "Sample manifest"], ["Juniper", "Records custodian", "Batch journal"]].each_with_index.map do |(name, title, report), index|
         name_tag = index.zero? && %w[div section].include?(tag) ? tag : "div"
         card = "<#{name_tag} class='user-info#{extra if index.zero?}'><a class='username' href='/members/#{87 + index}'>#{name}</a> <span>#{title} · <a href='/reports/#{87 + index}.pdf'>#{report}</a></span></#{name_tag}>"
         next "<section class='contributor-slot'>#{card}</section>" if tag == "slot" && index.zero?
+        next "<li>#{index.zero? ? '' : '<span>Staff member</span>'}#{card}</li>" if tag == "badge"
+        next "<section>#{card}<span>Staff member</span></section>" if tag == "lead-badge" && index.zero?
+        next "<section><span>Lead contributor and laboratory archivist</span>#{card}</section>" if tag == "lead-caption" && index.zero?
+        next "<li><section><div class='card-body'>#{card}</div></section></li>" if tag == "deep"
+        next "<li><div class='card-shell'><div class='card-content'><div class='media-body'>#{card}</div></div></div></li>" if tag == "shell" && index.zero?
+        next "<li><div class='media-body'>#{card}</div></li>" if tag == "shell"
+        next "<li>#{card}</li>" if tag == "badged-levels" && index.zero?
+        next "<li>#{'<section><span>Staff member</span>' * 3}#{card}#{'</section>' * 3}</li>" if tag == "badged-levels"
+        next "<li>#{"<section><small><a href='/team'>Staff</a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "linked-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><span>Staff</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "span-levels" && index.zero?
+        badge = "<span class='badge-visual'><span class='badge-inner'><span class='badge-label'>Staff</span></span></span>"
+        next "<li>#{"<section><small><a href='/team'>#{badge}</a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "badge-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><b>Team</b><span>Staff directory</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "two-part-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><b>Team</b><br><span>Staff directory</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "break-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><div><b>Team</b><span>Staff directory</span></div></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "boxed-levels" && index.zero?
+        picture = "<picture><source srcset='/icons/team.webp' type='image/webp'><img src='/icons/team.png' alt='Team badge'></picture>"
+        next "<li>#{"<section><small><a href='/team'>#{picture}<span>Staff directory</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "picture-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><del>Former</del><span>Safety staff</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "mark-levels" && index.zero?
+        next "<li>#{"<section><small><a href='/team'><label>Team</label><span>Safety staff</span></a></small>" * 4}#{card}#{'</section>' * 4}</li>" if tag == "label-levels" && index.zero?
+        next "<li>#{'<section><span>Fermentation team members listed in the laboratory directory</span>' * 4}#{card}#{'</section>' * 4}</li>" if tag == "caption-levels" && index.zero?
 
-        tag == "li" ? "<li>#{card}</li>" : card
+        %w[li picture-levels mark-levels label-levels].include?(tag) ? "<li>#{card}</li>" : card
       end
       rows = [["Wren", question], ["Fern", answer], ["Moss", answer]].map do |name, body|
         "<article class='message'><header><a class='username' href='/u/#{name}'>#{name}</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{body}</p></article>"
       end
-      list = tag == "li" ? "<ul>#{cards.join}</ul>" : cards.join
+      levels = %w[linked-levels span-levels caption-levels badge-levels two-part-levels break-levels boxed-levels picture-levels mark-levels label-levels]
+      listed = (%w[li badge deep shell badged-levels] + levels).include?(tag)
+      list = listed ? "<ul>#{cards.join}</ul>" : cards.join
       contributors = "<section class='contributors'><h3>Contributors</h3>#{list}</section>"
       markdown = thread(["<div class='reply-row'>#{contributors}#{rows[0]}</div>", *rows.drop(1).map { |row| "<div class='reply-row'>#{row}</div>" }])
 
       markdown.should include("**Wren** · May 3, 2024\n\n#{question}")
-      markdown.should include("#{'- ' if tag == 'li'}[#{first}](https://example.com/members/87) #{role} · [Safety review](https://example.com/reports/87.pdf)")
+      markdown.should include("#{'- ' if listed && !levels.include?(tag)}[#{first}](https://example.com/members/87) #{role} · [Safety review](https://example.com/reports/87.pdf)"), tag
     end
   end
 
@@ -917,6 +1446,192 @@ RSpec.describe Nokodown::PostAttribution do
       ["<div class='user-info'>Contributed by <span class='username'>Wren</span><a rel='author' href='mailto:wren@workshop.example'>Write</a></div>",
        "<a class='username' href='/members/72'>Wren</a>"],
       ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='/members/92'>View profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='/members/92/profile'>profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='mailto:wren.senior@example.org'>View profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a itemprop='email' href='mailto:wren.senior@example.com'>Email Wren</a></div>",
+       "<a class='username' href='mailto:wren.junior@example.com'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a itemprop='email' href='mailto:wren.senior@example.com'>Email Wren</a>" \
+       "<a href='mailto:wren-lab@example.com'>Email laboratory</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><span class='profile-contact'>" \
+       "<a itemprop='email' href='mailto:wren.senior@example.com'>Email Wren</a></span></div>",
+       "<a class='username' href='mailto:wren.junior@example.com'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink-local' href='https://example.com/members/92/profile'>profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://profiles.example.net/archive/members/92'>https://example.com/ View profile ... members/92</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://www.example.com.au/archive/members/92'>www.example.com/ View profile ... members/92</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><span class='contact-details'><a itemprop='email' href='mailto:wren.senior@example.com'>Email Wren</a>" \
+       "<a href='mailto:wren.junior@example.com'>Email laboratory</a></span></div>",
+       "<a class='username' href='mailto:wren.junior@example.com'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small>Referred by <a href='mailto:Wren@example.org?subject=Wren'>Wren</a></small></div>",
+       "<span class='username'>Wren</span>"],
+      ["<div class='user-info'>Co-author <span class='username'>wren@example.org</span><small>Referred by " \
+       "<a href='mailto:senior-wren@example.org?subject=Starter'>wren@example.org</a></small></div>",
+       "<span class='username'>wren@example.org</span>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink-local' href='https://example.com/members/92/profile'>View profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>Referred by " \
+       "<a class='postlink' href='/members/92'>Wren</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://lab.example/u/members/92/profile'>http://lab.example/u ... profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>art</span><small>Referred by " \
+       "<a href='mailto:office@portrait.art?subject=Introduction'>art</a></small></div>",
+       "<span class='username'>art</span>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://www.forum.org.au/people/92/profile'>www.forum.org ... profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://example.com/members/92/viewProfile'>Profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://lab.example/u/members/92/profile'>http://lab.example/u ... profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://www.forum.org.au/people/92/profile'>www.forum.org ... profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>wren@example.org</span><small class='profile-custom-field'>Referred by " \
+       "<a href='mailto:senior-wren@example.org?subject=Starter'>wren@example.org</a></small></div>",
+       "<span class='username'>wren@example.org</span>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://www.international-fermentation-labs.org.au/people/92/profile'>" \
+       "www.international-fermentation-labs.org ... profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><a class='postlink' href='https://www.international-fermentation-labs.org.au/people/92/my-profile'>" \
+       "www.international-fermentation-labs.org ... my-profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field profile-contact'>Referred by " \
+       "<a class='postlink' href='https://example.com/members/SeniorWren'>Wren</a></small></div>",
+       "<span class='username'>Wren</span>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://directory.example/lookup/member-calibration-registry/p/92?tab=about'>https://directory.example/people ... View profile /p/92?tab=about</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://directory.example/members/92/profile'>profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://directory.example.org/research/fermentation/contributors/92/wren.html'>https://directory.example.org/research/ ... View profile.html</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://www.international-directory.org.uk/directory/membership/92/my-profile'>https://www.international-directory.net ... my-profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span>" \
+       "<a class='postlink' href='https://directory.example.org/research/fermentation/contributors/92/my-profile'>https://directory.example.org/people ... my-profile</a></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a class='postlink' href='/members/92'>View forum profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a class='postlink' href='https://example.com/members/92'>View forum profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://members.international-research-institute.org/directory/92/verification'>https://members.example.org/people/92 ... View profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink-local' href='https://example.com/members/92/profile'>profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-actions'>" \
+       "<!-- m --><a class='postlink' href='https://lab.example/my-profile'>https://lab.example/my-profile</a><!-- m -->" \
+       "<a href='/members/92'>View forum profile</a>" \
+       "<!-- m --><a class='postlink' href='https://lab.example/my-account'>https://lab.example/my-account</a><!-- m --></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a href='/members/92'><span class='contact-icon'></span>View forum profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<!-- m --><a class='postlink' href='/members/92'>View forum profile</a><!-- m --></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a class='postlink' href='https://example.com/members/92' aria-label='View forum profile'><span class='contact-icon'>◉</span></a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd>" \
+       "<!-- m --><a class='postlink' href='https://lab.example/one'>https://lab.example/one</a><!-- m -->" \
+       "<!-- m --><a class='postlink' href='/members/92'>View forum profile</a><!-- m -->" \
+       "<!-- m --><a class='postlink' href='https://lab.example/two'>https://lab.example/two</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-custom-field profile-coauthor'><small><span>" \
+       "<!-- m --><a class='postlink' href='/members/92'>View forum profile</a><!-- m --></span></small></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a href='#member-92' class='postlink' aria-label='View forum profile'><svg aria-hidden='true' viewBox='0 0 8 8'><circle cx='4' cy='4' r='2'/></svg></a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><small>Member directory: " \
+       "<a class='postlink' href='https://directory.example/users/92/@Wren.Baker'>Wren.Baker</a></small></div>",
+       "<a class='username' href='https://example.com/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><small class='profile-actions'>Member directory: " \
+       "<span class='profile-custom-field profile-coauthor'><a class='postlink' href='https://directory.example/users/92/@Wren.Baker'>Wren.Baker</a></span></small></div>",
+       "<a class='username' href='https://example.com/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-actions'>Member directory: " \
+       "<!-- l --><a class='postlink-local' href='https://example.com/Wren'>Wren</a><!-- l --></small></div>",
+       "<a class='username' href='https://example.com/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dt>Member directory</dt><dd class='coauthor-directory'>Member directory: " \
+       "<!-- l --><a class='postlink-local' href='https://example.com/Wren'>Wren</a><!-- l --></dd></dl></div>",
+       "<a class='username' href='https://example.com/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>A.J.</span><small class='profile-actions'>Member directory: " \
+       "<a class='postlink-local' href='https://directory.example/directory/92/A.J.'>A.J.</a></small></div>",
+       "<a class='username' href='https://example.com/members/72'>A.J.</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd><!-- m --><a class='postlink' href='/members/92'>Profile: Wren</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-directory'><!-- m --><a class='postlink' href='/members/92'>Profile</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-coauthor-directory'>Member directory: " \
+       "<!-- l --><a class='postlink-local' href='https://example.com/Wren'>Wren</a><!-- l --></dd></dl></div>",
+       "<a class='username' href='https://example.com/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-credit-field'>" \
+       "<!-- m --><a class='postlink' href='https://example.com/memberlist.php?mode=viewprofile&amp;u=92'>profile</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-custom-field'>" \
+       "<!-- m --><a class='postlink' href='/people/Wren.Baker/biography'>Wren</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><dl><dd class='profile-coauthor-field'>" \
+       "<!-- m --><a class='postlink' href='/members/92'>Profile ... Wren</a><!-- m --></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>A.J.</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<!-- l --><a class='postlink-local' href='https://directory.example/A.J.'>A.J.</a><!-- l --></dd></dl></div>",
+       "<a class='username' href='https://example.com/members/72'>A.J.</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><small class='member-directory'>Staff directory: " \
+       "<a class='postlink-local' href='https://example.com/people/Wren.Baker'>Wren.Baker</a></small></div>",
+       "<a class='username' href='/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>gallery/profile/wren</span><small class='profile-custom-field'>" \
+       "<a class='postlink' href='https://directory.example/people/92/gallery/profile/wren'>gallery/profile/wren</a></small></div>",
+       "<a class='username' href='/members/72'>gallery/profile/wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<a class='postlink-local' href='https://example.com/staff/Wren.Baker'>Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<a class='postlink-local' href='https://example.com/Wren.Baker'>Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren.Baker</span><dl><dd>" \
+       "<a class='postlink-local' href='https://example.com/THREADS/Wren.Baker'>Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>profile/Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<a class='postlink' href='https://people.example.net/staff/profile/Wren.Baker'>profile/Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>profile/Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>team/profile/wren</span><dl><dd class='profile-custom-field profile-directory'>" \
+       "<a class='postlink' href='https://example.com/people/team/profile/wren'>team/profile/wren</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>team/profile/wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>profile/Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<a class='postlink' href='/staff/profile/Wren.Baker'>profile/Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>profile/Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>profile/Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+       "<a class='postlink-profile' href='https://directory.example.net/staff/profile/Wren.Baker'>profile/Wren.Baker</a></dd></dl></div>",
+       "<a class='username' href='/members/72'>profile/Wren.Baker</a>"],
+      ["<dl id='postprofile' aria-label='Co-author' itemprop='author'><dt>Co-author <span class='username'>Wren.Baker</span></dt><dd class='coauthor-directory'>" \
+       "<a class='postlink-local' href='https://directory.example.net/staff/profile/Wren.Baker'>Wren.Baker</a></dd></dl>",
+       "<a class='username' href='/members/72'>Wren.Baker</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a href='#member-92' class='dropdown-trigger' rel='author'><img src='/i/user.png' alt=''></a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<div class='user-info'>Co-author <span class='username'>Wren</span><small class='profile-contact'>" \
+       "<a class='postlink' href='#'>View forum profile</a></small></div>",
+       "<a class='username' href='/members/72'>Wren</a>"],
+      ["<dl id='user-info' aria-label='Co-author'><dt>Co-author <span class='username'>Wren</span></dt><dd><div class='dropdown'>" \
+       "<button type='button' class='dropdown-toggle'>Contributor actions</button><ul class='dropdown-menu dropdown-contents'><li>" \
+       "<a class='dropdown-item' href='/members/92'><span class='person-icon'>View forum profile</span></a></li></ul></div></dd></dl>",
        "<a class='username' href='/members/72'>Wren</a>"]
     ].each do |panel, header|
       markdown = thread([
@@ -925,8 +1640,18 @@ RSpec.describe Nokodown::PostAttribution do
       ])
 
       name = header[/>([^<]+)</, 1]
-      markdown.scan(/\*\*#{name}\*\*/).size.should == 2
+      markdown.scan(/\*\*#{Regexp.escape(name)}\*\*/).size.should eq(2), panel
       markdown.should include("**#{name}** · May 3, 2024\n\n#{question}")
+    end
+
+    %w[postlink postlink-local].product(["/staff/profile/Wren.Baker", "https://directory.example.net/staff/profile/Wren.Baker"]).each do |klass, href|
+      markdown = thread([
+        "<article class='message'><div class='user-info'>Co-author <span class='username'>profile/Wren.Baker</span><dl><dd class='profile-custom-field profile-coauthor'>" \
+        "<a class='#{klass}' href='#{href}'>profile/Wren.Baker</a></dd></dl></div>" \
+        "<header><a class='username' href='/members/72'>profile/Wren.Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p></article>",
+        post("basil", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ], url: nil)
+      markdown.scan(%r{\*\*profile/Wren\.Baker\*\*}).size.should eq(2), "#{klass} #{href}"
     end
   end
 
@@ -1061,6 +1786,46 @@ RSpec.describe Nokodown::PostAttribution do
     markdown.should include("#{question}\n\nMay 3, 2024")
     markdown.should include("**carol** · May 3, 2024\n\nMay 3, 2024")
     markdown.should include("> Booked for May 3, 2024")
+  end
+
+  it "keeps a quoted author's date in an element of phpBB's field class" do
+    ["<small class='profile-custom-field'><time datetime='2024-05-02'>May 2, 2024</time></small>",
+     "<span class='post-date profile-custom-field'>May 2, 2024</span>",
+     "<span class='profile-custom-field' id='post-date-27'>May 2, 2024</span>",
+     "<span class='profile-custom-field profile-post-date'>May 2, 2024</span>",
+     "<span class='profile-custom-field profile-post_date' itemprop='datePublished'>May 2, 2024</span>",
+     "<span class='profile-custom-field profile-post_date'>May 2, 2024</span>",
+     "<span class='contact-icon quoted-date' itemprop='datePublished'>May 2, 2024</span>"].each do |date|
+      quote = "<blockquote><div id='user-info' aria-label='Original author'><span class='username'>Basil</span>#{date}</div><p>#{answer}</p></blockquote>"
+      markdown = thread([
+        "<article class='message'><header><a class='username' href='/u/wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+          "<p>#{question}</p>#{quote}</article>",
+        post("fern", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+
+      markdown.should include("**Wren** · May 3, 2024")
+      markdown.should include("> **Basil** · May 2, 2024")
+    end
+
+    ["<div id='user-info' aria-label='Review author'><a class='username' href='/members/73'>Wren Baker</a>" \
+       "<span class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</span></div>",
+     "<div id='user-info' class='postprofile' aria-label='Review author'><a class='username' href='/members/73'>Wren Baker</a>" \
+       "<div class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</div></div>",
+     "<div id='profile73' class='postprofile' aria-label='Review author'><div><a class='username' href='/members/73'>Wren Baker</a></div>" \
+       "<div class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</div></div>",
+     "<section><div id='profile73' class='postprofile' aria-label='Review author'><div><a class='username' href='/members/73'>Wren Baker</a></div>" \
+       "<div class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</div></div>" \
+       "<div class='postbody'><p>The second sample remained stable.</p></div></section>",
+     "<dl id='user-info' aria-label='Review author'><dt><a class='username' href='/members/73'>Wren Baker</a></dt>" \
+       "<dd class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</dd></dl>"].each do |panel|
+      markdown = thread([
+        "<article class='message'>#{panel}" \
+          "<header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>#{question}</p></article>",
+        post("fern", "<time datetime='2024-05-05T09:10:00Z'>May 5, 2024</time>", answer)
+      ])
+      markdown.should include("**Wren Baker** · Signed review, April 27, 2024"), panel
+      markdown.should include("**Wren Baker** · May 3, 2024")
+    end
   end
 
   it "keeps the subject of each post when the header goes" do
@@ -1229,5 +1994,119 @@ RSpec.describe Nokodown::PostAttribution do
            "<time datetime='2024-05-03T08:45:00Z'>May 3, 2024</time></div><p>#{question}</p><p>#{answer}</p></article></body></html>"
 
     Nokodown.to_markdown(html).should_not include("**Mara Lindqvist**")
+  end
+
+  it "keeps what a theme's panel of phpBB's shapes shows outside phpBB's post box" do
+    later = "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+            "<p>Leave some room in the jar for the next feeding.</p></article>"
+    signed = "<article class='message'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+             "<div class='message-content'><p>The starter doubled after the second feeding.</p><h4>Signed peer review</h4><div class='inner'>" \
+             "<dl id='profile73' class='postprofile' aria-label='Review author'><dt><a class='username' href='/members/73'>Wren Baker</a></dt>" \
+             "<dd class='profile-custom-field profile-review_date' aria-label='Date the review was signed'>Signed review, April 27, 2024</dd></dl>" \
+             "<div class='postbody'><p>The reviewer explains how the jar was weighed and records the second feeding.</p></div></div>" \
+             "<p>The new flour was drier, and it took an extra spoonful of water before the dough came together.</p>" \
+             "<p><a href='/signed-review.pdf'>The signed review (PDF)</a>.</p></div></article>"
+    thread([signed, later]).should include("**Wren Baker** · Signed review, April 27, 2024")
+
+    paragraphs = "<p>The starter rose overnight. By seven in the morning it was above the elastic band, even though the kitchen had cooled down.</p>" \
+                 "<p>I weighed the jar again after feeding. The new flour was drier, and it took an extra spoonful of water to mix the dough.</p>" \
+                 "<p>I recorded the same measurement at noon. By then the smaller jar was nearly full, with bubbles across the top of the culture.</p>"
+    visible = "<article class='message'><div class='inner'><dl class='postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt>" \
+              "<dd class='office-hours'><div class='dropdown-container dropdown-left dropdown-down visible dropdown-visible'>" \
+              "<a href='#' class='dropdown-trigger' title='Contact W. Baker'><span class='sr-only'>Contact W. Baker</span></a>" \
+              "<div class='dropdown' style='display:block; margin-left:-46px;'><div class='dropdown-contents contact-icons'><div>" \
+              "<a href='/schedule' class='last-cell' title='Office hours 09:00–12:00 UTC'><span class='contact-icon office_time-icon' itemprop='openingHours'>" \
+              "Office hours 09:00–12:00 UTC</span></a></div></div></div></div></dd></dl><div class='postbody'><header><a class='username' href='/members/87'>W. Baker</a> " \
+              "<time datetime='2024-05-03'>May 3, 2024</time></header>#{paragraphs}</div></div></article>"
+    thread([visible, later]).should include("**W. Baker** · Office hours 09:00–12:00 UTC")
+
+    html = "<!doctype html><meta name='generator' content='XenForo'><main><div class='reply-row'><article class='message'><header>" \
+           "<a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>The starter rose overnight. I fed it with rye flour. At dawn it had doubled in volume. The glass weighed the same. " \
+           "I marked the level in pencil. The seal held overnight. The second sample was colder. It took an extra hour. I recorded the temperature. " \
+           "The measurements agreed. The starter was ready.</p></article></div>" \
+           "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-04'>May 4, 2024</time></header>" \
+           "<div class='inner'><dl id='profile73' class='postprofile'><dt class='username'>Fern</dt><dd class='profile-custom-field profile-time_zone'>" \
+           "Time zone: UTC+03:00 (Arabia Standard Time)</dd></dl><div class='postbody'><p>The instrument ran for twenty minutes. Here is my report. " \
+           "<a href='/fern-lab.pdf'>Pressure report</a>.</p></div></div></article><div class='message-user'><strong class='username'>Fern</strong> </div></div>" \
+           "<div class='message-user'><strong class='username'>Morgan</strong> </div></main>"
+    markdown = Nokodown.to_markdown(html, url: "https://example.com/threads/starter")
+    markdown.should include("**Fern** · May 4, 2024")
+    markdown.should include("[Pressure report](https://example.com/fern-lab.pdf)")
+  end
+
+  it "keeps what a theme's panel shows in a box of phpBB's classes not numbered for the post" do
+    url = "https://example.com/threads/starter"
+    coauthor = "<!doctype html><meta name='generator' content='phpBB'><main><div class='card-body'><div class='row'>" \
+               "<div class='postprofile' id='profile3' aria-label='Co-author' itemprop='author'><div>Co-author <span class='username'>Wren Baker</span></div>" \
+               "<div class='profile-custom-field profile-contributor'><!-- l --><a class='postlink-local' href='https://example.com/members/92'>View forum profile</a><!-- l --></div></div>" \
+               "<div class='col postbody'><header><a class='username' href='/members/72'>Wren Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+               "<p>We checked the pressure at dawn and at noon.</p></div><div class='col revision'><time datetime='2024-05-06'>Last edited May 6, 2024</time></div></div></div></main>"
+    Nokodown.to_markdown(coauthor, url: url).scan("**Wren Baker**").size.should eq(2)
+
+    hours = "<!doctype html><meta name='generator' content='XenForo'><title>Starter</title><main><article class='message'><div class='post'><div class='inner'>" \
+            "<dl class='postprofile'><dt><a class='username' href='/members/87'>W. Baker</a></dt><dd class='profile-contact' role='group' aria-label='Public office hours'>" \
+            "<div class='dropdown-container dropdown-left dropdown-down visible dropdown-visible'><a href='#' class='dropdown-trigger' title='Contact W. Baker'><span class='sr-only'>Contact W. Baker</span></a>" \
+            "<div class='dropdown' style='display:block; margin-left:-46px;'><div class='dropdown-contents contact-icons'><div><a href='/schedule' class='last-cell' title='Office hours 09:00–12:00 UTC'>" \
+            "<span class='contact-icon office_time-icon' itemprop='openingHours'>Office hours 09:00–12:00 UTC</span></a></div></div></div></div></dd></dl>" \
+            "<div class='postbody'><header><a class='username' href='/members/87'>W. Baker</a> <time datetime='2024-05-03'>May 3, 2024</time></header>" \
+            "<p>The starter rose overnight. By seven in the morning it was above the elastic band, even though the kitchen had cooled down.</p>" \
+            "<p>I weighed the jar again after feeding. The new flour was drier, and it took an extra spoonful of water to mix the dough.</p>" \
+            "<p>I recorded the same measurement at noon. By then the smaller jar was nearly full, with bubbles across the top of the culture.</p></div></div></div></article>" \
+            "<article class='message'><header><a class='username' href='/members/89'>fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+            "<p>The starter fern fed overnight went on to double in volume by the next morning, even on a cool counter.</p></article></main>"
+    Nokodown.to_markdown(hours, url: url).should include("Office hours 09:00–12:00 UTC")
+
+    signed = "<!doctype html><meta name='generator' content='XenForo'><main><article class='message'><header><a class='username' href='/members/72'>Wren Baker</a> " \
+             "<time datetime='2024-05-03'>May 3, 2024</time></header><div class='message-content'><p>The starter doubled after the second feeding.</p><h4>Signed peer review</h4>" \
+             "<div class='post'><div class='inner'><dl id='profile73' class='postprofile'><dt><a class='username' href='/members/73'>Wren Baker</a></dt>" \
+             "<dd title='signature' class='profile-custom-field profile-review_date'>Signed review, April 27, 2024</dd></dl>" \
+             "<div class='postbody'><p>The reviewer explains how the jar was weighed and records the second feeding.</p></div></div></div>" \
+             "<p>The new flour was drier, and it took an extra spoonful of water before the dough came together.</p>" \
+             "<p><a href='/signed-review.pdf'>The signed review (PDF)</a>.</p></div></article>" \
+             "<article class='message'><header><a class='username' href='/u/fern'>Fern</a> <time datetime='2024-05-05'>May 5, 2024</time></header>" \
+             "<p>Leave some room in the jar for the next feeding.</p></article></main>"
+    Nokodown.to_markdown(signed, url: url).should include("Signed review, April 27, 2024")
+
+    reply = "<!doctype html><meta name='generator' content='XenForo'><main><div class='reply-row'><article class='message'><header>" \
+            "<a class='username' href='/u/Wren'>Wren</a> <time datetime='2024-05-03'>May 3, 2024</time></header><p>The starter rose overnight. I fed it with rye flour. " \
+            "At dawn it had doubled in volume. The glass weighed the same. I marked the level in pencil. The seal held overnight. The second sample was colder. " \
+            "It took an extra hour. I recorded the temperature. The measurements agreed. The starter was ready.</p></article></div>" \
+            "<div class='reply-row'><article class='message'><header><a class='username' href='/u/Fern'>Fern</a> <time datetime='2024-05-04'>May 4, 2024</time></header>" \
+            "<div class='card-body'><div class='row'><div id='profile73' class='postprofile'><div class='username'>Fern</div>" \
+            "<div class='profile-custom-field profile-time_zone d-none d-md-block'>Time zone: UTC+03:00 (Arabia Standard Time)</div></div>" \
+            "<div class='postbody'><p>The instrument ran for twenty minutes. Here is my report. <a href='/fern-lab.pdf'>Pressure report</a>.</p></div></div></div></article>" \
+            "<div class='message-user'><strong class='username'>Fern</strong> </div></div><div class='message-user'><strong class='username'>Morgan</strong> </div></main>"
+    markdown = Nokodown.to_markdown(reply, url: url)
+    markdown.should include("**Fern** · May 4, 2024")
+    markdown.should include("[Pressure report](https://example.com/fern-lab.pdf)")
+  end
+
+  it "writes one line per post on bootlike 3 and keeps a short reply beside a bootlike field" do
+    url = "https://example.com/community/fermentation/viewtopic.php?t=25"
+    card = lambda do |day, name, field, rule, body|
+      "<div id='p#{day}' class='card mb-2 mb-md-3 shadow-sm'><div class='card-body p-0'><div class='row m-0'>" \
+        "<div id='profile#{day}' class='postprofile col-lg-3 col-md-4 px-3 pb-3 bg2'><a href='./memberlist.php?mode=viewprofile&amp;u=7#{day}' class='username'>#{name}</a>#{field}</div>" \
+        "<div class='postbody col-lg-9 col-md-8 p-0 border-start'>#{rule}#{field.empty? ? '' : "<a class='post-title' href='#p#{day}'>Re: Starter</a>"}" \
+        "<time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time>" \
+        "<div class='px-3 py-2 bg-white'><div class='content pb-2'>#{body}</div></div></div></div></div></div>"
+    end
+    opening = "The starter doubled in volume overnight after its second feeding. I used the original flour and a clean jar, then left it on the kitchen counter " \
+              "until the morning. I marked the level of both samples at eight in the evening, and the kitchen cooled down just before midnight. " \
+              "The jar by the window stayed below the line until breakfast."
+    reply = "The second sample was colder.<br>I recorded the result. See the <a href='https://example.com/community/fermentation/pressure.pdf' class='postlink'>pressure report</a>."
+    zone = "<div class='profile-custom-field profile-time_zone d-none d-md-block'>Time zone: UTC+03:00</div>"
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body><div id='page-body' class='page-body' role='main'>" \
+           "#{card.call(3, 'Wren', '', '', opening)}#{card.call(4, 'Basil', zone, "<div class='opacity-50 d-md-none'><hr class='m-0'></div>", reply)}</div></body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.should include("**Basil** · May 4, 2024")
+    markdown.should include("[pressure report](https://example.com/community/fermentation/pressure.pdf)")
+
+    later = "Leave some room in the jar for the next feeding. Mine also doubled in volume after two feedings, even though it had barely moved the previous evening."
+    rule = "<hr class='d-md-none m-0'>"
+    html = "<!DOCTYPE html><html><head><meta name='generator' content='phpBB'><title>Starter</title></head><body>" \
+           "#{card.call(3, 'Wren', '', rule, opening)}#{card.call(4, 'Basil', '', rule, later)}</body></html>"
+    markdown = Nokodown.to_markdown(html, url: url)
+    markdown.scan(/\*\*(?:Wren|Basil)\*\*/).size.should eq(2)
+    markdown.should include("**Wren** · May 3, 2024")
   end
 end

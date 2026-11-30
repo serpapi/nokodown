@@ -11,7 +11,9 @@ module Nokodown
     LANDMARKS = "main, [role=main], [itemprop~=articleBody]"
     CONTENT_ANCESTORS = %w[article main].freeze
     SECTIONING = %w[article aside main nav section].freeze
+    ROW_DEPTH = 3
     PHRASING = Set.new(%w[a abbr b bdi bdo cite code data dfn em i kbd mark q s samp small span strong sub sup time u var]).freeze
+    BADGE_INLINE = Set.new(%w[img picture source br wbr ruby rt rp div ins del label]).freeze
     AD_ATTRIBUTES = %w[data-ad-slot data-ad-unit data-adunit data-ad-client data-google-query-id data-ad-format].freeze
     AD_ATTRIBUTE_SELECTORS = AD_ATTRIBUTES.map { |name| "[#{name}]" }.freeze
     DRAWER = /(?<![a-z])drawer(?![a-z])/.freeze
@@ -31,6 +33,22 @@ module Nokodown
     # The counts of the page left, or nil when member panels were replaced
     # with new elements.
     attr_reader :stats
+
+    CARD = "data-nokodown-card"
+
+    def reduce_cards(nodes)
+      return if @cards.nil? || @cards.empty?
+
+      chosen = nodes.map { |node| Dom.key(node) }.to_set
+      @cards.each do |card|
+        if chosen.include?(Dom.key(card)) || card.ancestors.none? { |ancestor| chosen.include?(Dom.key(ancestor)) }
+          card.remove_attribute(CARD)
+        else
+          MemberPanel.reduce(card)
+        end
+      end
+      Dom.assign_keys(@body)
+    end
 
     def initialize(body)
       @body = body
@@ -59,6 +77,8 @@ module Nokodown
       @card_bases = @card_classes.map { |classes| base_classes(classes) }
       removals = []
       walk(@body, removals)
+      cards, removals = removals.partition { |_, kind| kind == :card || kind == :dominant }
+      @cards = cards.map { |node, kind| node[CARD] = kind == :dominant ? "dominant" : ""; node }
       removals.delete(content_guess(removals)) if almost_empty_without?(removals)
       if removals.none? { |_, kind| kind == :panel }
         @stats.remove(removals.map(&:first))
@@ -88,7 +108,8 @@ module Nokodown
       while child
         unless Dom::CODE.include?(child.name)
           kind = removal(child)
-          kind ? removals << [child, kind] : walk(child, removals)
+          removals << [child, kind] if kind
+          walk(child, removals) if kind.nil? || kind == :card || kind == :dominant
         end
         child = child.next_element
       end
@@ -113,11 +134,15 @@ module Nokodown
       # Side notes inside an article are content whatever their class says.
       return if node.name == "aside" && !aside_noise?(node)
       return :chrome if chrome_element?(node) || chrome_role?(node)
-      return if dominant?(node)
+      if dominant?(node)
+        return node.key?(PostAttribution::OWN) && !node[PostAttribution::PANEL].to_s.empty? && MemberPanel.panel?(node) ? :dominant : nil
+      end
       return unless advertising?(node) || chrome_label?(node) || class_noise?(node)
       return if inside_sentence?(node)
 
-      MemberPanel.panel?(node) ? :panel : :guess
+      return :guess unless MemberPanel.panel?(node)
+
+      !@card_bases.empty? && !advertising?(node) && !chrome_label?(node) && card?(node) ? :card : :panel
     end
 
     # A link or span in the middle of running text is part of that text,
@@ -176,7 +201,7 @@ module Nokodown
     def class_noise?(node)
       return false if !@prose_blocks.empty? && prose_part?(node)
 
-      furniture_class?(node) && !content_note?(node) && (@card_bases.empty? || post_panel?(node) || !card?(node))
+      furniture_class?(node) && !content_note?(node) && (@card_bases.empty? || !card?(node) || post_panel?(node))
     end
 
     def post_panel?(node)
@@ -185,8 +210,11 @@ module Nokodown
 
       ancestors = node.ancestors.select(&:element?)
       return false if ancestors.any? { |ancestor| ancestor.key?(PostAttribution::POST) }
+      return false if ancestors.any? { |ancestor| ancestor.name == "li" && ancestor.at_css("[#{PostAttribution::POST}], [#{PostAttribution::OWNER}]").nil? }
 
       owner = ancestors.find { |ancestor| ancestor.key?(PostAttribution::OWNER) }
+      return false unless owner
+
       body = owner&.at_css("[#{PostAttribution::POST}]")
       body.nil? || Dom.key(node).to_i < Dom.key(body).to_i
     end
@@ -197,25 +225,75 @@ module Nokodown
       loop do
         return false unless holder.parent&.element?
         return true if holder.parent.element_children.any? do |sibling|
-          Dom.key(sibling) != Dom.key(holder) && lone_cards(sibling).any? { |card| alike_card?(node, card) }
+          Dom.key(sibling) != Dom.key(holder) && may_hold_card?(sibling, node) && row_cards(sibling).any? { |card, lone| row_card?(node, card, lone) }
         end
-        break unless depth < 2 && holder.parent.element_children.size == 1
+        children = holder.parent.element_children
+        break unless children.all? { |child| Dom.key(child) == Dom.key(holder) || badge?(child) }
+
+        single = wrapper?(children)
+        break unless single || depth < ROW_DEPTH
 
         holder = holder.parent
-        depth += 1
+        depth += 1 unless single
       end
       false
     end
 
-    def lone_cards(node)
-      cards = [node]
-      2.times do
-        children = cards.last.element_children
-        break unless children.size == 1
+    def may_hold_card?(sibling, node)
+      return true if sibling.name == node.name || MemberPanel.panel?(sibling)
+      return true unless node.name.match?(/\A[a-z][a-z\d-]*\z/)
 
-        cards << children.first
+      sibling.css("#{node.name}, #{PostAttribution::PANEL_CANDIDATES}").any? { |inner| inner.name == node.name || MemberPanel.panel?(inner) }
+    end
+
+    def badge?(node)
+      !MemberPanel.panel?(node) &&
+        !node.key?(PostAttribution::POST) && node.at_css("[#{PostAttribution::POST}], [#{PostAttribution::OWNER}]").nil?
+    end
+
+    def wrapper?(children)
+      others = 0
+      children.none? { |child| !label?(child) && (others += 1) > 1 }
+    end
+
+    def label?(node)
+      return false if MemberPanel.panel?(node)
+      return false unless node.element_children.all? { |child| child.element_children.empty? } || chain?(node) || phrase?(node)
+
+      Dom.text(node).length <= MemberPanel::MAX_HEAD
+    end
+
+    def phrase?(node)
+      node.css("*").all? { |inner| (PHRASING.include?(inner.name) || BADGE_INLINE.include?(inner.name)) && !MemberPanel.panel?(inner) }
+    end
+
+    def chain?(node)
+      loop do
+        children = node.element_children
+        return children.empty? if children.size != 1 || MemberPanel.panel?(children.first)
+
+        node = children.first
+      end
+    end
+
+    def row_cards(node)
+      level = [[node, true, 0]]
+      cards = [[node, true]]
+      until level.empty?
+        level = level.flat_map do |parent, lone, depth|
+          children = parent.element_children
+          single = wrapper?(children)
+          next [] unless single || depth < ROW_DEPTH
+
+          children.map { |child| [child, lone && children.size == 1, single ? depth : depth + 1] }
+        end
+        level.each { |child, lone, _depth| cards << [child, lone] }
       end
       cards
+    end
+
+    def row_card?(node, card, lone)
+      alike_card?(node, card) && (lone || (MemberPanel.panel?(card) && !Dom.text(card).empty?))
     end
 
     def alike_card?(node, sibling)

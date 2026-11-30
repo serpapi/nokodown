@@ -22,6 +22,25 @@ module Nokodown
     PROFILE = /\b(?:profile|account)\b/i.freeze
     CONTACT = /contact/i.freeze
     ADDRESS = %r{\S*(?:://|www\.)\S*|(?<!\S)\.{0,2}/\S*|\S*\.[a-z]{2,}/\S*}i.freeze
+    EMAIL = /\S+@\S+/.freeze
+    MAILTO = /\Amailto:/i.freeze
+    SCHEME = %r{\A[a-z][a-z0-9+.-]*:(?://)?}i.freeze
+    ADDRESS_TEXT = %r{[.?@:]|/.*/}.freeze
+    FIELD = "profile-custom-field"
+    POSTLINKS = %w[postlink postlink-local].freeze
+    MADE = "data-nokodown-made"
+    BOARD = "data-nokodown-board"
+    FOREIGN = "data-nokodown-foreign"
+    COPY = "data-nokodown-copy"
+    PHPBB_CUT = 39
+    PHPBB_END = 10
+    PHPBB_LONG = 55
+    NAMES = %w[id role aria-label aria-labelledby aria-describedby].freeze
+    PLACED = %w[margin-left margin-right left max-width].freeze
+    POPPER = ["", "position", "inset", "left", "top", "right", "bottom", "margin", "transform"].freeze
+    IDENTITY = "~"
+    LOOSE = "data-nokodown-loose"
+    BOOTLIKE = "data-nokodown-bootlike"
     MAX_NAME = 60
     MAX_DATE = 50
     # A post's title and by-line come first, within this many characters.
@@ -36,8 +55,12 @@ module Nokodown
     def reduce(panel)
       name, source = named(panel)
       if name && !bylined?(panel, name)
-        line = line(panel.document, name, date(panel, name))
+        date, loose = date(panel, name)
+        line = line(panel.document, name, date)
+        line[LOOSE] = "" if loose && panel["class"].to_s.split.include?("postprofile") &&
+                            (panel.name == "dl" || (panel.name == "div" && panel["id"].to_s.match?(/\Aprofile\d+\z/)))
         panel.add_previous_sibling(line)
+        line[BOOTLIKE] = "" if panel[PostAttribution::PANEL] && bootlike_panel?(panel)
         repeats(line, panel, name, source) if panel[PostAttribution::PANEL]
         line[PostAttribution::OWN] = PostAttribution::OWN_LINE if panel.key?(PostAttribution::OWN)
       end
@@ -54,52 +77,292 @@ module Nokodown
     def profile_href(panel, name, source)
       link = link_around(source, panel) || source.css("a[href]").find { |inner| Dom.text(inner).casecmp?(name) }
       links = panel.css("a[href]").reject { |candidate| contact?(candidate, panel) && !author_rel?(candidate) }
-      return link && link["href"] if links.empty?
+      return link ? link["href"] : identity(panel.css("a[href]")) if links.empty?
 
       named = links.select do |candidate|
-        Dom.text(candidate).casecmp?(name) && name.match?(LETTER) && !address_link?(candidate)
+        Dom.text(candidate).casecmp?(name) && name.match?(LETTER) && !shows_address?(candidate)
       end.map { |candidate| candidate["href"] }
       return false if link.nil? && !named.empty?
 
-      hrefs = link ? [link["href"]] : links.select { |candidate| avatar_link?(candidate) || profile_link?(candidate) }.map { |candidate| candidate["href"] }
+      hrefs = link ? [link["href"]] : links.select { |candidate| !opener?(candidate) && (avatar_link?(candidate) || profile_link?(candidate)) }.map { |candidate| candidate["href"] }
       hrefs = (hrefs + named).uniq
-      return if hrefs.empty?
+      return identity(panel.css("a[href]")) if hrefs.empty?
 
       hrefs.size == 1 ? hrefs.first : false
     end
 
+    def identity(links)
+      mails = links.map { |candidate| candidate["href"].to_s.strip.delete("\t\n\r") }.select { |href| href.match?(MAILTO) }.uniq
+      "#{IDENTITY}#{mails.join("\n")}" unless mails.empty?
+    end
+
     def avatar_link?(link)
-      Dom.text(link).empty? && !link["href"].to_s.strip.match?(/\A(?:#|javascript:)/i)
+      Dom.text(link).empty? && !nowhere?(link) && !link.key?(MADE)
+    end
+
+    def nowhere?(link)
+      link["href"].to_s.strip.match?(/\A(?:#|javascript:)/i)
+    end
+
+    def opener?(link)
+      link["href"].to_s.strip.match?(/\A(?:#?|javascript:.*)\z/im) && link["class"].to_s.split.include?("dropdown-trigger") &&
+        !link["rel"].to_s.downcase.split.include?("author")
     end
 
     def contact?(link, panel)
+      return true if bootlike_entry?(link, panel)
+
       key = Dom.key(panel)
       node = link.parent
       while node&.element? && Dom.key(node) != key
-        return true if Dom.signature(node).match?(CONTACT)
+        if Dom.signature(node).match?(CONTACT) && !node["class"].to_s.split.include?(FIELD)
+          return !profile_link?(link) || menu_entry?(link)
+        end
 
         node = node.parent
       end
       false
     end
 
-    def profile_link?(link)
-      return author_rel?(link) if link["href"].to_s.strip.downcase.start_with?("mailto:")
+    def bootstrap_menu?(node, panel)
+      classes = node["class"].to_s.split
+      dropdown = node.parent
+      return false unless node.name == "ul" && classes.include?("dropdown-menu") && classes.include?("dropdown-contents") &&
+                          dropdown&.element? && dropdown.name == "div" && Dom.key(dropdown) != Dom.key(panel)
 
-      text = address_link?(link) ? "" : Dom.text(link)
+      outer = dropdown["class"].to_s.split
+      toggles = dropdown.element_children.reject { |child| Dom.key(child) == Dom.key(node) }
+      return false unless outer.include?("dropdown") && !outer.include?("show") && !expanded?(dropdown, outer) &&
+                          NAMES.none? { |name| node.key?(name) } && toggles.size <= 1
+
+      shown = bootstrap_open?(node, classes, toggles, panel)
+      (shown || (!classes.include?("show") && !expanded?(node, classes))) && toggles.all? do |toggle|
+        toggle.name == "button" && toggle["class"].to_s.split.include?("dropdown-toggle") && (shown || toggle["aria-expanded"] != "true")
+      end
+    end
+
+    def bootstrap_open?(menu, classes, toggles, panel)
+      dropdown = menu.parent
+      bootlike_panel?(panel) && Dom.key(dropdown.parent) == Dom.key(panel) && dropdown["class"].to_s.split.include?("btn-group") &&
+        classes.include?("show") && !menu.key?("aria-hidden") && toggles.all? do |toggle|
+          toggle["data-bs-toggle"] == "dropdown" && toggle["aria-expanded"] == "true" && toggle["class"].to_s.split.include?("show")
+        end &&
+        menu["style"].to_s.split(";").all? { |pair| POPPER.include?(pair.split(":", 2).first.to_s.strip.downcase) }
+    end
+
+    def bootlike_panel?(panel)
+      body = panel.next_element
+      row = panel.parent
+      box = row&.parent
+      panel.name == "div" && panel["id"].to_s.match?(/\Aprofile\d+\z/) && panel["class"].to_s.split.include?("postprofile") &&
+        body && body.name == "div" && body["class"].to_s.split.include?("postbody") &&
+        row.name == "div" && row["class"].to_s.split.include?("row") &&
+        box&.element? && box.name == "div" && box["class"].to_s.split.include?("card-body") &&
+        numbered?(panel, box.parent, "card")
+    end
+
+    def menu_entry?(link)
+      (link["class"].to_s.split - ["last-cell"]).empty? && link.at_css("span.contact-icon") &&
+        link.ancestors.any? { |node| node.element? && node["class"].to_s.split.include?("contact-icons") }
+    end
+
+    def bootlike_entry?(link, panel)
+      return false unless link["class"].to_s.split == ["dropdown-item"] && bootlike_panel?(panel)
+
+      item = link.parent
+      menu = item&.parent
+      item&.element? && item.name == "li" && item.element_children.size == 1 && menu&.element? &&
+        link.element_children.size == 1 && link.element_children.first.name == "span" &&
+        link.element_children.first["class"].to_s.split.size == 1 && link.element_children.first["class"].to_s.end_with?("-icon") &&
+        bootstrap_menu?(menu, panel)
+    end
+
+    def profile_link?(link)
+      mail = link["href"].to_s.strip.match?(MAILTO)
+      text = Dom.text(link)
+      text = "" if text.match?(PROFILE) && shows_address?(link)
       words = "#{text} #{link['aria-label']} #{link['title']}".gsub(ADDRESS, "")
+      words = words.gsub(EMAIL, "") if mail
       author_rel?(link) || words.match?(PROFILE)
     end
 
+    def shows_address?(link)
+      href = link["href"].to_s.strip
+      text = Dom.text(link)
+      return true if link.key?(MADE) && !link.key?(FOREIGN) && ((link[MADE] == "l" && link.key?(BOARD)) || made_text?(text, href, link[MADE])) &&
+                     (made_row?(link) || field_row?(link, href, text))
+      return true if link.key?(MADE) && !link.key?(FOREIGN) && (made_row?(link) || field_row?(link, href, text)) && board_panel?(link)
+
+      field_value?(link, href) || address_link?(link) || (href.match?(MAILTO) && shown?(Dom.text(link), href))
+    end
+
+    def board_panel?(link)
+      node = link.parent
+      node = node.parent while node&.element? && !node["class"].to_s.split.include?("postprofile")
+      return false unless node&.element? && (NAMES - ["id"] + ["itemprop"]).none? { |name| node.key?(name) }
+
+      outer = node.parent&.parent
+      (prosilver_panel?(node) && outer&.element? && outer.name == "div" && outer["class"].to_s.split.include?("post")) || bootlike_panel?(node)
+    end
+
+    def field_row?(link, href, text)
+      field_rows(link).any? || field_copy?(link, href, text)
+    end
+
+    def field_rows(link)
+      rows = []
+      node = link.parent
+      while node&.element?
+        rows << node if node["class"].to_s.split.include?(FIELD)
+        node = node.parent
+      end
+      rows
+    end
+
+    def plain_row(link)
+      [link.parent, link.parent&.parent].find { |node| node&.element? && node.name == "dd" && node["class"].to_s.strip.empty? }
+    end
+
+    def made_row?(link)
+      [link.parent, link.parent&.parent].any? do |node|
+        next false unless node&.element?
+
+        (node.name == "dd" &&
+          node["class"].to_s.split.all? { |name| name.match?(/\Aprofile-(?:[a-z0-9_]+|[a-z0-9_-]*field[a-z0-9_-]*)\z/) }) ||
+          (node.name == "div" && node["class"].to_s.split.sort == %w[d-md-block d-none] && node.parent&.element? &&
+            node.parent["class"].to_s.split.include?("postprofile") && bootlike_panel?(node.parent))
+      end
+    end
+
+    def made_text?(text, href, made = nil)
+      return true if text.empty?
+
+      squeezed = href.gsub(/[[:space:]]+/, " ")
+      bare = squeezed.sub(SCHEME, "")
+      return true if squeezed.start_with?(text) || bare.start_with?(text) ||
+                     [squeezed, squeezed.gsub("/ ", "/")].any? { |whole| address_end?(whole, text) }
+
+      if made == "w" && text[PHPBB_CUT] == " " && text.match?(/\Awww\./i)
+        mark, rest = text[(PHPBB_CUT + 1)..].split(" ", 2)
+        return true if !mark.to_s.empty? && rest.to_s.length >= PHPBB_END
+      end
+
+      head, tail = text.split(/ (?:\.\.\.|…) /, 2)
+      return false if tail.nil?
+
+      starts = !head.empty? && (squeezed.start_with?(head) || bare.start_with?(head))
+      ends = !tail.empty? && squeezed.end_with?(tail)
+      return true if starts && ends
+      scheme = head[SCHEME]
+      return true if made == "w" && squeezed.start_with?("http://")
+
+      kept = (scheme && scheme.casecmp?(squeezed[SCHEME].to_s)) ||
+             (shared_address?(head.sub(SCHEME, ""), bare) && shared_address?(tail.reverse, squeezed.reverse))
+      return false unless starts || ends || kept
+
+      text.match?(%r{\w[.:/@]+\w}) || [head, tail].none? { |part| part.match?(/\s/) }
+    end
+
+    def shared_address?(one, other)
+      size = 0
+      size += 1 while size < one.length && size < other.length && one[size] == other[size]
+      one[0, size].match?(%r{[.:/@#?=&]})
+    end
+
+    def address_end?(whole, text)
+      return false unless whole.end_with?(text)
+
+      before = whole[-text.length - 1]
+      before.nil? || !before.match?(/[[:alnum:]]/) || !text[0].match?(/[[:alnum:]]/)
+    end
+
+    def field_value?(link, href)
+      mail = href.match?(MAILTO)
+      return false unless mail || (href.match?(SCHEME) && link["class"].to_s.split.any? { |name| POSTLINKS.include?(name) })
+
+      text = Dom.text(link)
+      return false if text.empty?
+      return false unless field_row?(link, href, text)
+      return shown?(text, href) if text.include?(" ... ")
+
+      return href.sub(MAILTO, "").casecmp?(text) if mail
+
+      href == text || href == "http://#{text}" ||
+        (link["class"].to_s.split.include?("postlink-local") && dd_row?(link) && href.end_with?("/#{text}") && board_path?(link, href, text) &&
+          (text.match?(ADDRESS_TEXT) || board_word?(link, href, text)))
+    end
+
+    def dd_row?(link)
+      [link.parent, link.parent&.parent].any? { |node| node&.element? && node.name == "dd" }
+    end
+
+    def board_word?(link, href, text)
+      return false unless board_path?(link, href, text)
+
+      rows = field_rows(link)
+      rows.empty? || rows.any? { |node| node["class"].to_s.split.any? { |name| name.match?(/\Aprofile-[a-z_]+\z/) } }
+    end
+
+    def board_path?(link, href, text)
+      return true if link.key?(BOARD)
+
+      !link.key?(FOREIGN) && href.sub(SCHEME, "").delete_suffix("/#{text}").split("/", -1).drop(1).size <= 1
+    end
+
+    def field_copy?(link, href, text)
+      row = plain_row(link)
+      return false unless row
+
+      mark_copies(row) unless row.key?(COPY)
+      link.key?(COPY)
+    end
+
+    def mark_copies(row)
+      row[COPY] = ""
+      said = Dom.text(row)
+      copies = {}
+      sibling = row.next_element
+      while sibling && sibling["class"].to_s.split.include?(FIELD)
+        sibling.css("a").each { |other| copies[[other["href"].to_s.strip, Dom.text(other)]] = true } if Dom.text(sibling) == said
+        sibling = sibling.next_element
+      end
+      return if copies.empty?
+
+      row.css("a").each { |link| link[COPY] = "" if copies.key?([link["href"].to_s.strip, Dom.text(link)]) }
+    end
+
     def address_link?(link)
-      return false unless link["class"].to_s.split.any? { |name| name.start_with?("postlink") }
+      classes = link["class"].to_s.split
+      return false unless classes.any? { |name| POSTLINKS.include?(name) }
 
       text = Dom.text(link)
       href = link["href"].to_s.strip
-      return false if text.empty?
+      local = classes.include?("postlink-local") && dd_row?(link) && href.match?(SCHEME) && href.end_with?("/#{text}") && board_path?(link, href, text)
+      return false unless (local && (text.match?(ADDRESS_TEXT) || (!text.match?(PROFILE) && field_row?(link, href, text)))) || text.match?(ADDRESS_TEXT)
+      return false unless local || text.include?(" ... ") || href == text || href == "http://#{text}" || href.sub(MAILTO, "").casecmp?(text) ||
+                          (text.include?("/") && dd_row?(link) && field_row?(link, href, text) && board_path?(link, href, text))
 
+      shown?(text, href)
+    end
+
+    def shown?(text, href)
       head, tail = text.split(" ... ", 2)
-      tail ? href.start_with?(head) && href.end_with?(tail) : href.end_with?(text)
+      if href.match?(MAILTO)
+        href = href.sub(/\?.*/m, "")
+        return href.sub(MAILTO, "").casecmp?(text) || href.casecmp?(text) unless tail
+      end
+      return href.end_with?(text) unless tail
+      return false if head.match?(/\s/) || tail.match?(/\s/)
+      scheme = head[SCHEME]
+      return false if scheme && !href.downcase.start_with?(scheme.downcase)
+      return false unless scheme || href.match?(MAILTO) || href.downcase.start_with?("http://")
+
+      start = head.sub(SCHEME, "").downcase
+      address = href.sub(SCHEME, "").downcase
+      return false if (scheme ? href : address).length <= PHPBB_LONG
+
+      cut = address[0, PHPBB_CUT - (head.length - start.length)].to_s
+      !start.empty? && head.length == PHPBB_CUT && start == cut && tail == href[-PHPBB_END..].to_s
     end
 
     def author_rel?(link)
@@ -173,20 +436,124 @@ module Nokodown
     end
 
     def date(panel, name)
+      own = !panel[PostAttribution::PANEL].to_s.empty?
+      field = nil
       panel.css(STAMPS).each do |stamp|
-        next unless stamp?(stamp)
+        unless stamp?(stamp, own)
+          field ||= stamp if own && stamp?(stamp, false)
+          next
+        end
 
         text = Dom.text(widened(stamp, panel, name))
-        return text if date_text?(text, name) && !text.match?(MEMBER_DATE)
+        return [text, contact_icon?(stamp) && contact_menu?(stamp, panel)] if date_text?(text, name) && !text.match?(MEMBER_DATE)
       end
+      text = field && Dom.text(widened(field, panel, name))
+      return [text, true] if text && date_text?(text, name) && !text.match?(MEMBER_DATE)
+
       nil
     end
 
-    def stamp?(node)
+    def contact_menu?(node, panel)
+      node = node.parent
+      while node&.element? && Dom.key(node) != Dom.key(panel)
+        classes = node["class"].to_s.split
+        return bootstrap_menu?(node, panel) if node.name == "ul" && classes.include?("dropdown-menu")
+
+        if classes.include?("contact-icons") && classes.include?("dropdown-contents")
+          dropdown = node.parent
+          return false if node.name != "div" || expanded?(node, classes) || !dropdown&.element? || dropdown.name != "div" ||
+                          Dom.key(dropdown) == Dom.key(panel) || %w[id role aria-label].any? { |name| node.key?(name) } ||
+                          !alone?(node, dropdown)
+
+          outer = dropdown["class"].to_s.split
+          return outer.include?("dropdown") &&
+                 !expanded?(dropdown, outer, !(opened?(dropdown) && prosilver_panel?(panel) && contact_row?(dropdown, panel)))
+        end
+
+        node = node.parent
+      end
+      false
+    end
+
+    def contact_row?(dropdown, panel)
+      row = dropdown.parent&.parent
+      row&.element? && row.name == "dd" && row["class"].to_s.split.include?("profile-contact") &&
+        Dom.key(row.parent) == Dom.key(panel)
+    end
+
+    def opened?(dropdown)
+      node = dropdown.parent
+      return false unless node&.element? && node.name == "div"
+
+      classes = node["class"].to_s.split
+      (%w[dropdown-container dropdown-visible visible] - classes).empty? && (classes & %w[dropdown-up dropdown-down]).any? &&
+        toggled?(dropdown["style"].to_s) && NAMES.none? { |name| dropdown.key?(name) } && !node.at_css("[aria-expanded=true]")
+    end
+
+    def toggled?(style)
+      declarations = style.split(";").map(&:strip).reject(&:empty?).map { |pair| pair.split(":", 2).map { |part| part.to_s.strip.downcase } }
+      declarations.include?(%w[display block]) &&
+        declarations.all? { |name, value| (name == "display" && value == "block") || PLACED.include?(name) }
+    end
+
+    def prosilver_panel?(panel)
+      holder = panel.parent
+      panel.name == "dl" && panel["class"].to_s.split.include?("postprofile") &&
+        [panel.previous_element, panel.next_element].any? { |side| side && side.name == "div" && side["class"].to_s.split.include?("postbody") } &&
+        holder&.element? && holder.name == "div" && holder["class"].to_s.split.include?("inner") &&
+        numbered?(panel, holder.parent, "post")
+    end
+
+    def numbered?(panel, box, name)
+      number = panel["id"].to_s[/\Aprofile(\d+)\z/, 1]
+      !number.nil? && box&.element? && box.name == "div" && box["class"].to_s.split.include?(name) && box["id"] == "p#{number}"
+    end
+
+    def alone?(menu, dropdown)
+      dropdown.element_children.all? do |child|
+        Dom.key(child) == Dom.key(menu) || (child.name == "div" && child["class"].to_s.split.include?("pointer"))
+      end
+    end
+
+    def expanded?(node, classes, styled = true)
+      node.name == "details" || node.key?("open") || classes.include?("open") || node["aria-expanded"] == "true" ||
+        node["aria-hidden"] == "false" || (styled && node["style"].to_s.match?(/display\s*:\s*(?!none)\w/i))
+    end
+
+    def contact_icon?(node)
+      classes = node["class"].to_s.split
+      item = node.name == "span" && node.parent&.element? && node.parent.name == "a" && node.parent["class"].to_s.split.include?("dropdown-item")
+      node.name != "time" && !node.key?("datetime") && (classes.include?("contact-icon") || (item && classes.size == 1)) &&
+        classes.all? { |name| name == "contact-icon" || name.match?(/\A[a-z_]+-icon\z/) } && !"#{node['id']} #{node['itemprop']}".match?(DATE_CLASS)
+    end
+
+    def stamp?(node, own = true)
       signature = Dom.signature(node)
       return false unless node.name == "time" || node.key?("datetime") || signature.match?(DATE_CLASS)
+      classes = node["class"].to_s.split
+      if own && !node.key?("datetime") && classes.include?(FIELD) && postprofile?(node)
+        names = classes.reject { |name| name.match?(/\Aprofile-[a-z_]*\z/) } << node["id"].to_s << node["itemprop"].to_s
+        return false unless names.any? { |name| name.downcase.match?(DATE_CLASS) }
+      end
 
       !signature.match?(MEMBER_DATE_CLASS) && Dom.text(node).match?(/\d/)
+    end
+
+    def postprofile?(row)
+      list = row.parent
+      return false unless list&.element? && list["class"].to_s.split.include?("postprofile")
+      labels = NAMES - ["id"] + ["itemprop"]
+      return false if labels.any? { |name| list.key?(name) } || (labels + ["id"]).any? { |name| row.key?(name) }
+
+      return false unless [list.previous_element, list.next_element].any? { |side| side && side.name == "div" && side["class"].to_s.split.include?("postbody") }
+
+      holder = list.parent
+      box = holder&.element? ? holder.parent : nil
+      holder = holder&.element? && holder.name == "div" ? holder["class"].to_s.split : []
+      (row.name == "dd" && list.name == "dl" && holder.include?("inner") && numbered?(list, box, "post")) ||
+        (row.name == "div" && list.name == "div" && holder.include?("row") && box&.element? && box.name == "div" &&
+          box["class"].to_s.split.include?("card-body") && numbered?(list, box.parent, "card") &&
+          (%w[d-none d-md-block] - row["class"].to_s.split).empty?)
     end
 
     # The outermost element around the date that stops short of the name,

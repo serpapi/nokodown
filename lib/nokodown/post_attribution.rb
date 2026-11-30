@@ -109,7 +109,7 @@ module Nokodown
           elsif node.element? && (node[REPEAT] || post_subject?(node, repeat))
             node = following(node, nodes, roots)
           elsif node.element?
-            return false if SHOWN.include?(node.name)
+            return false if SHOWN.include?(node.name) && !responsive_rule?(node)
 
             node = node.child || following(node, nodes, roots)
           else
@@ -123,6 +123,19 @@ module Nokodown
 
       def alone?(repeat)
         !repeat[REPEAT].split(" ", 2).first.end_with?(MORE)
+      end
+
+      def responsive_rule?(node)
+        return false unless node.name == "hr"
+
+        narrow = ->(element) { element["class"].to_s.split.any? { |name| name.match?(/\Ad-(?:sm|md|lg|xl|xxl)-none\z/) } }
+        holder = node.parent
+        holder, node = node, holder if narrow.call(node) && holder&.element? && holder["class"].to_s.split.include?("postbody")
+        body = holder&.parent
+        panel = body&.element? ? body.previous_element : nil
+        holder&.element? && (holder.name == "hr" || holder.element_children.size == 1) && narrow.call(holder) &&
+          body&.element? && body.name == "div" && body["class"].to_s.split.include?("postbody") &&
+          Dom.key(body.element_children.first) == Dom.key(holder) && panel && panel.key?(MemberPanel::BOOTLIKE)
       end
 
       def cell?(repeat)
@@ -208,7 +221,7 @@ module Nokodown
         own_name, own_date = parts(line)
         return false if name.nil? || own_name.nil?
 
-        name.sub(BY, "").strip.casecmp?(own_name) && (date.empty? || date.casecmp?(own_date))
+        name.sub(BY, "").strip.casecmp?(own_name) && (date.empty? || repeat.key?(MemberPanel::LOOSE) || date.casecmp?(own_date))
       end
 
       def mark(line)
@@ -226,12 +239,21 @@ module Nokodown
 
       def same_profile?(href, other, urls)
         return true if href.nil? || other.nil? || href == other
+        return same_address?(href, other) if href.start_with?(MemberPanel::IDENTITY) || other.start_with?(MemberPanel::IDENTITY)
 
         return false unless urls
 
         target = urls.target(href)
         other_target = urls.target(other)
         !target.nil? && target == other_target && target.match?(ABSOLUTE)
+      end
+
+      def same_address?(href, other)
+        mine, others = [href, other].map do |value|
+          addresses = value.start_with?(MemberPanel::IDENTITY) ? value.delete_prefix(MemberPanel::IDENTITY).split("\n") : [value]
+          addresses.select { |address| address.match?(MemberPanel::MAILTO) }.map(&:downcase).uniq.sort
+        end
+        !mine.empty? && mine == others
       end
     end
 
