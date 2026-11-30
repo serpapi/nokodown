@@ -787,5 +787,171 @@ RSpec.describe Nokodown do
     it "drops invalid UTF-8 bytes" do
       Nokodown.to_markdown("<p>a\xFFb</p>", title: false).should == "ab"
     end
+
+    it "reads a page declared Latin-1 as Windows-1252" do
+      html = "<meta charset=iso-8859-1><p>\x93Caf\xE9\x94 \x96 open</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "“Café” – open"
+    end
+
+    it "reads the charset of a <meta> deep in the head" do
+      html = "<head><script>#{"x" * 5000}</script><meta charset=windows-1254></head><p>K\xFDble y\xF6n\xFC</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Kıble yönü"
+    end
+
+    it "reads the encoding of an XML declaration" do
+      html = "<?xml version=\"1.0\" encoding=\"windows-1251\"?><html><body><p>\xCF\xF0\xE8\xE2\xE5\xF2</p></body></html>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет"
+    end
+
+    it "reads bytes that are UTF-8 as UTF-8 whatever the page declares" do
+      html = "<meta charset=windows-1251><p>Привет, мир</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет, мир"
+    end
+
+    it "detects the encoding of a page that declares none" do
+      {
+        "Windows-1252" => "Ein schöner Tag für große Äpfel und süße Öle",
+        "Windows-1251" => "Добро пожаловать на наш форум о рыбалке",
+        "KOI8-R" => "Добро пожаловать на наш форум о рыбалке",
+        "Shift_JIS" => "今日はとても良い天気ですね。散歩に行きましょう。",
+        "GBK" => "欢迎来到我们的网站，这里有最新的产品信息。",
+        "EUC-KR" => "우리 웹사이트에 오신 것을 환영합니다. 최신 소식을 확인하세요.",
+        "Big5" => "歡迎來到我們的網站，這裡有最新的產品資訊。",
+        "EUC-JP" => "今日はとても良い天気ですね。散歩に行きましょう。"
+      }.each do |encoding, text|
+        Nokodown.to_markdown("<p>#{text}</p>".encode(encoding).b, title: false).should == text
+      end
+    end
+
+    it "reads UTF-16 by its byte order mark" do
+      %w[UTF-16LE UTF-16BE].each do |encoding|
+        Nokodown.to_markdown("\uFEFF<p>Grüße aus Köln</p>".encode(encoding).b, title: false).should == "Grüße aus Köln"
+      end
+    end
+
+    it "reads a page that declares no charset in the legacy encoding of its language" do
+      {
+        "cs" => ["Windows-1250", "Předsedou Poslanecké sněmovny byl zvolen poslanec, Kancelář"],
+        "pl" => ["ISO-8859-2", "Zażółć gęślą jaźń, źdźbło trawy"],
+        "el" => ["Windows-1253", "Καλώς ήρθατε στην ιστοσελίδα μας"],
+        "tr" => ["Windows-1254", "Türkçe ağırlıklı şarkı sözleri"]
+      }.each do |lang, (encoding, text)|
+        Nokodown.to_markdown(%(<html lang="#{lang}"><p>#{text}</p>).encode(encoding).b, title: false).should == text
+      end
+    end
+
+    it "reads accented pairs inside words as Western, not as Han" do
+      html = "<p>Anota\xE7\xF5es e informa\xE7\xF5es da legisla\xE7\xE3o: administra\xE7\xE3o, cat\xE1logo, in\xEDcio, " \
+             "respons\xE1vel, situa\xE7\xE3o, publica\xE7\xF5es, altera\xE7\xF5es, revoga\xE7\xE3o</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Anotações e informações da legislação: administração, catálogo, " \
+                                                          "início, responsável, situação, publicações, alterações, revogação"
+    end
+
+    it "reads GBK's euro sign" do
+      Nokodown.to_markdown("<meta charset=gbk><p>Total: \x8010.00</p>".b, title: false).should == "Total: €10.00"
+    end
+
+    it "reads Big5 as browsers do, with the characters of Big5-HKSCS" do
+      html = "<meta charset=big5><p>\xA6\xAC\xBDL\xBB\xF9\xA1\xFE\xAF\xC2\xAFq\xA1A1777\xA6~\xA1\xE31855\xA6~ \x87\x40</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "收盤價／純益，1777年～1855年 䏰"
+    end
+
+    it "reads stray bytes in UTF-8 as Windows-1252" do
+      html = "<meta charset=utf-8><p>Ünïcödé text, Reykjav\xEDk \xA9 2020</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Ünïcödé text, Reykjavík © 2020"
+    end
+
+    it "reads stray bytes in UTF-8 in the single-byte charset that the page declares" do
+      html = "<meta charset=windows-1251><p>Привет, мир, \xB9 5</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет, мир, № 5"
+    end
+
+    it "reads a Western page's runs that are UTF-8 by chance as Windows-1252" do
+      html = "<meta charset=iso-8859-1><p>\x84Ohne Unterla\xDF\x93, sagt K\xF6ln, caf\xE9\xA0\xBB \x96 und caf\xC3\xA9</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "„Ohne Unterlaß“, sagt Köln, café » – und café"
+    end
+
+    it "reads an accented capital and the sign after it on a Western page as Windows-1252" do
+      html = "<meta charset=windows-1252><p>\xC7\x92a \xE9t\xE9, \xABEL S\xCD\xBB, 615 \xC5\xB2 et caf\xC3\xA9</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Ç’a été, «EL SÍ», 615 Å² et café"
+    end
+
+    it "drops what is left of a character cut off" do
+      html = "<meta charset=utf-8><p>Zażółć gęślą jaźń przekaza\xC4...</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Zażółć gęślą jaźń przekaza..."
+    end
+
+    it "undoes UTF-8 read as Windows-1252 among stray bytes" do
+      html = "<p>CafÃ© crÃ¨me, itâ€™s ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã¢â‚¬â€œ twice, Reykjav\xEDk</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Café crème, it’s Привет – twice, Reykjavík"
+    end
+
+    it "drops a misread run that reads back as control characters only" do
+      Nokodown.to_markdown("<p>Fall 2017, Reykjav\xEDk</p><p>ÂŽ</p>".b, title: false).should == "Fall 2017, Reykjavík"
+    end
+
+    it "keeps valid UTF-8 that looks misread, as pages about encodings quote it" do
+      Nokodown.to_markdown("<p>Statt „ä“ stand dort „Ã¤“.</p>".b, title: false).should == "Statt „ä“ stand dort „Ã¤“."
+    end
+
+    it "keeps letters that only look like UTF-8 read as Windows-1252" do
+      html = "<p>Spaß\u00A0an der « identité\u00A0» und 2×–3×, Reykjav\xEDk</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Spaß an der « identité » und 2×–3×, Reykjavík"
+    end
+
+    it "reads UTF-8 with a stray byte quickly when its letters come before signs" do
+      text = "phí” lệ, áš " * 50_000
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      html = Nokodown::Charset.utf8("<p>#{text}\xA9 2020</p>".b)
+
+      (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).should < 1
+      html.should == "<p>#{text}© 2020</p>"
+    end
+
+    it "returns nothing for a PDF, an image or an archive served as a page" do
+      ["%PDF-1.6\r%\xE2\xE3\xCF\xD3\r\n1 0 obj <</Type /Catalog>> endobj", "\x89PNG\r\n\x1A\n\x00\x00\x00\rIHDR",
+       "PK\x03\x04\x14\x00\x00\x00<html><p>Inside</p>"].each do |body|
+        result = Nokodown.extract(body.b)
+
+        result.markdown.should == ""
+        result.mode.should == :none
+      end
+    end
+
+    it "returns nothing for a body made mostly of control bytes" do
+      body = "<html><body><p>Download</p>#{"\x01\x9C\x00\x12\xF3\x07ab" * 200}</body></html>".b
+
+      Nokodown.extract(body).markdown.should == ""
+    end
+
+    it "does not take UTF-16 without a byte order mark for binary" do
+      Nokodown::Charset.binary?("<html><body><p>Grüße aus Köln</p></body></html>".encode("UTF-16LE").b).should be false
+    end
+
+    it "drops byte order marks and keeps replacement characters the page shows" do
+      Nokodown.to_markdown("\uFEFF<p>a\uFEFFb, shown as \uFFFD</p>".b, title: false).should == "ab, shown as \uFFFD"
+    end
+
+    it "reads a string typed as UTF-16 or UTF-32, or UTF-16 bytes with a byte order mark" do
+      html = "<p>日本語のニュースを読む。こちらは記事の本文です。</p>"
+
+      %w[UTF-16LE UTF-16BE UTF-32LE].each do |encoding|
+        Nokodown.to_markdown(html.encode(encoding), title: false).should == "日本語のニュースを読む。こちらは記事の本文です。"
+        Nokodown.to_markdown("\uFEFF#{html}".encode(encoding).b, title: false).should == "日本語のニュースを読む。こちらは記事の本文です。" unless encoding == "UTF-32LE"
+      end
+    end
   end
 end

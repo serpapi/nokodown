@@ -25,6 +25,8 @@ module Nokodown
     end
 
     def call
+      return result([], {}, :none) if Charset.binary?(@html.to_s)
+
       Dom.caching_signatures { extract }
     end
 
