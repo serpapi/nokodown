@@ -31,6 +31,16 @@ module Nokodown
     # Inside these a button is a title, a term or a footnote marker.
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
     MIN_INDEX_LENGTH = 80
+    LABEL_FREE = %w[a code pre tt kbd samp h1 h2 h3 h4 h5 h6].freeze
+    MARK_HOLDERS = %w[b strong em i].freeze
+    # News sites wrap a promo line in one pair of square brackets or set a
+    # label after a guillemet: "[Related: …]", "» Related Reading:". Docs
+    # lead their own references with icons ("💡 See also") and name keys or
+    # notes in brackets ("[related]", "[Must Read] … [1]"); those stay.
+    LEADING_MARKS = /\A(?:\[\s*(?=[^\[\]]*\]\s*\z)|»(?:\s+|\z))/.freeze
+    # After a mark, a word that also opens ordinary lines is not read as a
+    # label: "↑ More, Thomas", "★★★★☆ Recommended", "🔴 WATCH LIVE".
+    MARKED_LABEL = /\A(?:read\smore|related|see\salso|also\sread|don'?t\smiss|must\sread|more\son\sthis)\b/i.freeze
     DOWNLOAD = /\.(?:pdf|zip|docx?|xlsx?|pptx?|csv|epub|mp3|mp4|dmg|exe|msi|apk|tar|gz)\z/i.freeze
 
     def initialize(nodes, mode, conditional: true)
@@ -82,10 +92,25 @@ module Nokodown
         text = Dom.text(node)
         if related_label?(text)
           remove_with_link_box(node)
-        elsif related_box?(node, text)
+        elsif related_box?(node, unmarked(node, text))
           remove(node)
         end
       end
+    end
+
+    # A label after a bracket or a guillemet that the line itself opens with,
+    # read only to judge that line: words opening the line's link are its
+    # title ("» Read more about small claims court"); docs set "»" in links,
+    # headings, code and field tables.
+    def unmarked(node, text)
+      return text unless text.match?(LEADING_MARKS)
+
+      rest = text.sub(LEADING_MARKS, "")
+      return text unless rest.match?(MARKED_LABEL)
+      return text if Dom.heading?(node) || Dom.ancestors_named(node, *LABEL_FREE).any? || !marked_by_line?(node)
+
+      link = node.at_css("a[href]")
+      link && rest.start_with?(Dom.text(link).sub(LEADING_MARKS, "")) ? text : rest
     end
 
     # "More:" or "DON'T MISS" on its own.
@@ -102,6 +127,31 @@ module Nokodown
       following = holder.next_element
       remove(following) if following && link_density(following) >= 0.6
       remove(holder)
+    end
+
+    # The mark and the label are the line's own text, or in bold or italics,
+    # not in a link, code or a styled span ("<span class='literal'>»
+    # related</span>", "<p>» <code>related</code></p>" in a field list).
+    def marked_by_line?(node)
+      read = +""
+      pending = [node.child]
+      until pending.empty? || read.length > 40
+        current = pending.pop
+        next unless current
+
+        pending << current.next_sibling
+        pending << current.child if current.element?
+        next unless current.text?
+
+        read << current.content
+        next unless current.content.match?(/[^[:space:]]/)
+
+        holder = current.parent
+        holder = holder.parent while holder != node && MARK_HOLDERS.include?(holder.name)
+        return false unless holder == node
+        return true if Dom.squish(read).sub(/\A(?:\[\s*|»\s+)/, "").match?(MARKED_LABEL)
+      end
+      false
     end
 
     # "READ MORE: <headline>", or a paragraph made of several headlines. A
