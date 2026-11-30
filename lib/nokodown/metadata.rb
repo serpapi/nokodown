@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "cgi/escape"
 require "json"
 
 module Nokodown
@@ -25,6 +24,11 @@ module Nokodown
     HEADING_END = /\A([?!.)\]"'”’]*)(?:\s[-–—]\s|\s*[|:·•,])/.freeze
     HOME_LINK = %r{\A(?:(?:https?:)?//[^/?#]+)?/?(?:index\.[a-z]+|[a-z]{2}(?:[-_][a-z]{2})?/?)?(?:[?#].*)?\z}i.freeze
     LOGO_NAME = /logo|brand|site[-_]?(?:title|name)/i.freeze
+    ENTITY_NAME = '(?:#\d+|#x\h+|[a-z][a-z\d]*);'
+    ENTITY = /&#{ENTITY_NAME}/i.freeze
+    BARE_AMPERSAND = /&(?!#{ENTITY_NAME})/i.freeze
+    LITERAL_TEXT = "//body//text()[contains(., '&')][not(ancestor::script or ancestor::style or ancestor::noscript)]"
+    PLAIN_ENTITY = /\A&(?:amp|quot|apos|lt|gt|#\d+|#x\h+);\z/i.freeze
 
     TITLE_KEYS = %w[dc:title dcterm:title og:title weibo:article:title weibo:webpage:title title twitter:title parsely-title].freeze
     BYLINE_KEYS = %w[dc:creator dcterm:creator author parsely-author].freeze
@@ -308,9 +312,22 @@ module Nokodown
       return if value.nil?
 
       value = value.to_s
-      value = CGI.unescapeHTML(value) if value.match?(/&(?:#\d+|#x\h+|[a-z]+);/i)
+      value = unescape(value) if value.match?(ENTITY)
       value = Dom.squish(value)
       value.empty? ? nil : value
+    end
+
+    # Lexbor decodes every entity in a textarea; bare ampersands are escaped
+    # so "&copy" without a semicolon stays.
+    def unescape(value)
+      escaped = value.gsub("<", "&lt;").gsub(BARE_AMPERSAND, "&amp;")
+      escaped = escaped.gsub(ENTITY) { |entity| !entity.match?(PLAIN_ENTITY) && literal_entities.include?(entity) ? "&amp;#{entity[1..]}" : entity }
+      Nokolexbor::HTML("<textarea>#{escaped}</textarea>").at_css("textarea").text
+    end
+
+    # Entities the page's text shows as written ("keep &nbsp; in Markdown").
+    def literal_entities
+      @literal_entities ||= @doc.xpath(LITERAL_TEXT).flat_map { |node| node.content.scan(ENTITY) }.uniq
     end
   end
 end

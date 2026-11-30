@@ -73,6 +73,25 @@ RSpec.describe Nokodown::Metadata do
     result[:page_type].should == :product
   end
 
+  it "decodes the named entities left in metadata values" do
+    json = { "@type" => "Article", "headline" => "Lot B, Kitchener: MLS&reg; #1038 &ndash; Caf&eacute; &lt;3" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>))[:title].should == "Lot B, Kitchener: MLS® #1038 – Café <3"
+  end
+
+  it "keeps an entity that the page's text shows as written" do
+    json = { "@type" => "Article", "headline" => "How can I keep &nbsp; in Q&amp;A?" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>), "<h1>How can I keep &amp;nbsp; in Q&amp;amp;A?</h1>")[:title]
+      .should == "How can I keep &nbsp; in Q&A?"
+  end
+
+  it "decodes only entities that end with a semicolon" do
+    json = { "@type" => "Article", "headline" => "Search?q=tea&copy=1 &ndash; Shop" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>))[:title].should == "Search?q=tea&copy=1 – Shop"
+  end
+
   it "removes the site name from the title" do
     metadata(%(<title>Release notes | Example</title><meta property="og:site_name" content="Example">))[:title].should == "Release notes"
   end
