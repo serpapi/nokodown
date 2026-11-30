@@ -172,6 +172,7 @@ region, or most of the page's text, is never removed because of its class name.
    from MathML, superscript and subscript digits as Unicode (10⁶, H₂O) and
    other scripts as 2^(n-1) and a_n, and video embeds and native players as
    links. Text is escaped only where it would otherwise change meaning.
+   Email addresses that Cloudflare hides ("[email protected]") are decoded.
 
 ## Quality
 

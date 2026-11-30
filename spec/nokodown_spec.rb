@@ -589,6 +589,52 @@ RSpec.describe Nokodown do
     end
   end
 
+  describe "protected email addresses" do
+    it "decodes the addresses Cloudflare hides" do
+      link = '<a href="/cdn-cgi/l/email-protection#f79494b7989492969984969192838e8385969e999e9990d994989a">' \
+             '<span class="__cf_email__" data-cfemail="36555576595553575845575053424f4244575f585f58511855595b">[email&#160;protected]</span></a>'
+      html = "<p>Questions about your certificate? Write to #{link} and we will answer within a day.</p>"
+
+      markdown = Nokodown.to_markdown(html, url: "https://www.oceansafetytraining.com/cert", title: false)
+      markdown.should include("cc@oceansafetytraining.com and")
+      markdown.should_not include("protected")
+    end
+
+    it "links an address that Cloudflare's link only wraps" do
+      html = '<p>Write to <a href="/cdn-cgi/l/email-protection">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "Write to mailto:help@example.com today."
+    end
+
+    it "leaves other links under the same path alone" do
+      html = '<p>See <a href="/cdn-cgi/l/email-protection-help">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "See [help@example.com](https://example.com/cdn-cgi/l/email-protection-help) today."
+      html = '<p>See <a href="/docs/cdn-cgi/l/email-protection">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "See [help@example.com](https://example.com/docs/cdn-cgi/l/email-protection) today."
+    end
+
+    it "keeps a reply whose decoded address would make its links look like a menu" do
+      html = '<h2>Development</h2><p>Stay tuned here to hear more about new releases and features!</p>' \
+             '<div><a href="/topic/4" aria-label="Last post"></a><a href="/topic/4" aria-label="Last post"></a>' \
+             '@<a href="/cdn-cgi/l/email-protection" class="__cf_email__" ' \
+             'data-cfemail="65011604090c0b25080c16160e001c4b0009090c0104034b1710">[email&#160;protected]</a> Hello!</div>'
+
+      Nokodown.to_markdown(html, url: "https://community.nodebb.org/", title: false)
+              .should include("dsalin@misskey.ellidaf.ru Hello!")
+    end
+
+    it "keeps the text of an element whose code holds no address" do
+      html = '<p>Set <span data-cfemail="0040">your preferred contact method</span>.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false).should == "Set your preferred contact method."
+    end
+  end
+
   describe "deeply nested markup" do
     # Puma serves requests in threads, whose stack is much smaller than the
     # main thread's.

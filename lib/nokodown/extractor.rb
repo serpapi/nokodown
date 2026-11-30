@@ -43,6 +43,7 @@ module Nokodown
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
       nodes, mode = select_content(body, metadata[:page_type], product_page)
+      ProtectedEmails.reveal(nodes)
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
     end
