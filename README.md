@@ -85,6 +85,15 @@ with `main_content: false`, `:none` for a document without a body.
   disclaimers and disclosures (but not a note continuing the paragraph before
   it, or the footnote to a mark just above), and, next to an article, its
   comment thread.
+- In the chosen content, lines of links to the site's sign-in, registration,
+  account, cart or feeds, recognised by where they point in any language
+  ("您需要登录后才可以回帖 登录 | 注册", "You must log in or register to
+  reply here.", "Subscribe to: Posts (Atom)", a shop card's "Add to Cart").
+  A line stays when a sentence, a heading, the page's title, a number, a
+  table, a player, a picture or code sits with its links, when a heading
+  holds a link, when a link's label is a heading longer than a few words or
+  a large or described picture, when it is an item of a larger menu, or
+  when it is all the content holds.
 - On forums, the member panel and signature repeated beside every post. The
   member panel leaves one line naming the poster, with the post's date when
   the panel holds it. A quote that repeats a post already in the output is cut
@@ -152,7 +161,8 @@ region, or most of the page's text, is never removed because of its class name.
    buttons ("Add to cart", "Book a demo") are removed, except for disclosure
    toggles, buttons inside a sentence and titles or labels styled as buttons.
    If article cleaning removes almost everything, it is undone and light
-   cleaning is used instead.
+   cleaning is used instead. Then **ServiceLinks** removes the sign-in, cart
+   and feed lines left in the content.
 7. **Markdown**: headings, emphasis, links, images, nested and ordered lists,
    task lists, block quotes, fenced code with the language from the
    highlighter's classes, GFM tables (rowspans and colspans filled in) for data

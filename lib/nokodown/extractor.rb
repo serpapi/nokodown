@@ -39,7 +39,7 @@ module Nokodown
 
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
-      nodes, mode = select_content(body, metadata[:page_type], product_page)
+      nodes, mode = select_content(body, metadata, product_page, urls)
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
     end
@@ -91,9 +91,10 @@ module Nokodown
       Markdown::RedundantImages.new(nodes, mode, urls).call
     end
 
-    def select_content(body, page_type, product_page)
+    def select_content(body, metadata, product_page, urls)
       return [[body], :full] unless @main_content
 
+      page_type = metadata[:page_type]
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it.
@@ -106,11 +107,34 @@ module Nokodown
       attribution&.write(selection.nodes)
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
-        return [lead + cleaned_article(selection.nodes, page_type), :article]
+        nodes = cleaned_article(selection.nodes, page_type)
+        remove_service_lines(nodes, metadata[:title], urls)
+        return [lead + nodes, :article]
       end
 
       Pruner.new(selection.nodes, :page).call
+      remove_service_lines(selection.nodes, metadata[:title], urls)
       [selection.nodes, :page]
+    end
+
+    # Sign-in, cart and feed lines go once the content is chosen and pruned,
+    # so they sway neither, but never all of it.
+    def remove_service_lines(nodes, title, urls)
+      lines = ServiceLinks.blocks(nodes, @url, title)
+      lines.each(&:remove) if !lines.empty? && leaves_content?(nodes, lines, urls)
+    end
+
+    def leaves_content?(nodes, lines, urls)
+      text = nodes.sum { |node| Dom.char_count(node.content) } - lines.sum { |line| Dom.char_count(line.content) }
+      text.positive? || nodes.sum { |node| shown_images(node, urls) } > lines.sum { |line| shown_images(line, urls) }
+    end
+
+    # A spacer, or a data: URI the Markdown has no address for, is not shown.
+    def shown_images(node, urls)
+      node.css("img").count do |img|
+        src = Markdown::Image.source(img, urls)
+        !src.nil? && !Markdown::Image.decorative?(img, src, Dom.squish(img["alt"].to_s))
+      end
     end
 
     # An article body chosen inside <main> can leave out the headline above
