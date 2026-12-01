@@ -42,7 +42,7 @@ module Nokodown
 
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
-      nodes, mode = select_content(body, metadata[:page_type], product_page)
+      nodes, mode = select_content(body, metadata[:page_type], product_page, urls)
       ProtectedEmails.reveal(nodes)
       CardFurniture.remove(nodes) unless mode == :full
       blocks = content(nodes, mode, urls, metadata)
@@ -98,7 +98,7 @@ module Nokodown
       Markdown::RedundantImages.new(nodes, mode, urls).call
     end
 
-    def select_content(body, page_type, product_page)
+    def select_content(body, page_type, product_page, urls)
       return [[body], :full] unless @main_content
 
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
@@ -111,13 +111,15 @@ module Nokodown
       end
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
       attribution&.write(selection.nodes)
+      # On a forum thread, the forum's other threads ("Similar threads").
+      teasers = page_type == :forum ? Teasers.new(body, @url, urls).call : {}
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
-        return [lead + cleaned_article(selection.nodes, page_type), :article]
+        return [lead + Teasers.strip(cleaned_article(selection.nodes, page_type), teasers), :article]
       end
 
       Pruner.new(selection.nodes, :page).call
-      [selection.nodes, :page]
+      [Teasers.strip(selection.nodes, teasers), :page]
     end
 
     # An article body chosen inside <main> can leave out the headline above

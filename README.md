@@ -93,6 +93,11 @@ with `main_content: false`, `:none` for a document without a body.
   disclaimers and disclosures (but not a note continuing the paragraph before
   it, or the footnote to a mark just above), and, next to an article, its
   comment thread.
+- On forum threads, the block of the forum's other threads, whatever its
+  class names: a run of cards, each with a picture and a title link, all
+  leading to a thread at this thread's path but for its last segment, under
+  a title that is only "Similar threads", "Related topics", "You may also
+  like" or the like. Only the cards and their title go.
 - On forums, the member panel and signature repeated beside every post. The
   member panel leaves one line naming the poster, with the post's date when
   the panel holds it. A quote that repeats a post already in the output is cut
@@ -158,7 +163,9 @@ region, or most of the page's text, is never removed because of its class name.
    boilerplate removal, become one line above the post's body
    (`**JGD** · April 2, 2024`) in place of the header, the panel around the
    name and repeated copies of the date. A post "by" Advertisement is an ad
-   slot and goes.
+   slot and goes. On forum threads, **Teasers** then finds the block of the
+   forum's other threads, which is dropped from the content once it is
+   cleaned.
 6. **Pruner**: in articles, Readability's conditional cleaning plus removal of
    bylines, datelines and inline boxes of links to other stories; on other
    pages, removal of leftover link clusters, unless they hold most of the text
