@@ -56,8 +56,16 @@ result.mode           # :article, :page, :full or :none
 Nokodown.to_markdown(html, url: "https://example.com/post") # just the Markdown
 ```
 
-`html` is a string in any encoding. Binary strings are decoded using their
-`<meta charset>`, and invalid bytes are dropped.
+`html` is a string in any encoding. Binary strings are decoded the way a
+browser reads them, by their `<meta charset>` or XML declaration, except that
+bytes which read as UTF-8 are UTF-8 whatever the page declares, and a page
+that declares none is read in its language's legacy encoding (`<html
+lang="cs">` as Windows-1250) or one told from its bytes. In UTF-8 with
+stray bytes of another encoding, text once misread as Windows-1252 ("cafÃ©")
+is repaired; valid UTF-8 is kept as it is. Invalid bytes are dropped. A body
+that is not a page at all, such as a PDF, an image or an archive served as
+HTML, or bytes made largely of control characters, gives empty Markdown and
+`mode` `:none`.
 
 `Nokodown.extract`, `Nokodown.to_markdown` and `Nokodown::Result` are the
 public API. Other classes are internal and can change in any release.
@@ -66,7 +74,7 @@ public API. Other classes are internal and can change in any release.
 | --- | --- | --- |
 | `url` | `nil` | Page URL. Relative links and images are resolved against it (and `<base>`), and links to the page itself are reduced to their text. |
 | `main_content` | `true` | Keep only the main content. `false` converts the whole page, or a selection of it, as it is: only scripts, styles, hidden elements, form inputs, closed dialogs and punctuation-only lines are dropped, and repeats, buttons, headings without a section and lines such as "Advertisement" or "Share" stay. |
-| `title` | `true` | Start with the page title as a `#` heading when the content has no `<h1>`, or when its first `<h1>` follows the opening paragraphs and so heads a section. When no content is found at all (a page rendered by scripts, a bot wall), `markdown` is empty and only `result.title` has the title. |
+| `title` | `true` | Start with the page title as a `#` heading when the content has no `<h1>`, or when its first `<h1>` follows the opening paragraphs and so heads a section. A paragraph without links right below that only repeats the title is dropped. A title that only names the site does not head content that has a heading of its own. When no content is found at all (a page rendered by scripts, a bot wall), `markdown` is empty and only `result.title` has the title. |
 | `images` | `true` | Include images. Emoji images are always kept as their text. |
 | `links` | `true` | Keep links. `false` keeps only their text. |
 | `max_length` | `nil` | Return at most this many characters of Markdown: exactly the first `max_length` characters of what `nil` gives, and the same `excerpt`. Rendering stops once the result is known, so a huge page costs less; when the start alone cannot settle it (an `<h1>` or a thumbnail further down can change it), the whole content is rendered once more. |
@@ -117,6 +125,8 @@ with `main_content: false`, `:none` for a document without a body.
   images came since the last copy, as in a logo strip shown twice. A line
   with several copies of one image, such as a row of rating stars, keeps
   them all.
+- Markup escaped into alt text ("Pinot Noir <br /> Presqu'ile"): its text
+  is kept.
 
 Every structural rule is guarded: an element that contains the `<main>`
 region, or most of the page's text, is never removed because of its class name.
@@ -124,8 +134,12 @@ region, or most of the page's text, is never removed because of its class name.
 ## How it works
 
 1. **Charset**: transcode to UTF-8; Lexbor itself ignores `<meta charset>`.
+   The bytes decide when they disagree with the declared charset or when
+   there is none.
 2. **Metadata**: JSON-LD, Open Graph and other `<meta>` tags, then the
-   document, in Readability's order of preference.
+   document, in Readability's order of preference. The title drops the
+   site's name, as declared, as its domain spells it or as its logo heading
+   shows it.
 3. **Preprocessor**: restore lazy-loaded images (`data-src`, `srcset`,
    `<noscript>` copies, preferred over a placeholder or thumbnail `src`) and
    link targets kept in `data-href` and similar attributes, drop scripts,
@@ -160,6 +174,7 @@ region, or most of the page's text, is never removed because of its class name.
    from MathML, superscript and subscript digits as Unicode (10⁶, H₂O) and
    other scripts as 2^(n-1) and a_n, and video embeds and native players as
    links. Text is escaped only where it would otherwise change meaning.
+   Email addresses that Cloudflare hides ("[email protected]") are decoded.
 
 ## Quality
 

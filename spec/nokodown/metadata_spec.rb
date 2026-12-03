@@ -2,7 +2,11 @@
 
 RSpec.describe Nokodown::Metadata do
   def metadata(head, body = "")
-    Nokodown::Metadata.new(Nokolexbor::HTML("<html><head>#{head}</head><body>#{body}</body></html>")).to_h
+    metadata_at(nil, head, body)
+  end
+
+  def metadata_at(url, head, body = "")
+    Nokodown::Metadata.new(Nokolexbor::HTML("<html><head>#{head}</head><body>#{body}</body></html>"), url).to_h
   end
 
   it "prefers JSON-LD article data" do
@@ -73,6 +77,25 @@ RSpec.describe Nokodown::Metadata do
     result[:page_type].should == :product
   end
 
+  it "decodes the named entities left in metadata values" do
+    json = { "@type" => "Article", "headline" => "Lot B, Kitchener: MLS&reg; #1038 &ndash; Caf&eacute; &lt;3" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>))[:title].should == "Lot B, Kitchener: MLS® #1038 – Café <3"
+  end
+
+  it "keeps an entity that the page's text shows as written" do
+    json = { "@type" => "Article", "headline" => "How can I keep &nbsp; in Q&amp;A?" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>), "<h1>How can I keep &amp;nbsp; in Q&amp;amp;A?</h1>")[:title]
+      .should == "How can I keep &nbsp; in Q&A?"
+  end
+
+  it "decodes only entities that end with a semicolon" do
+    json = { "@type" => "Article", "headline" => "Search?q=tea&copy=1 &ndash; Shop" }
+
+    metadata(%(<script type="application/ld+json">#{JSON.generate(json)}</script>))[:title].should == "Search?q=tea&copy=1 – Shop"
+  end
+
   it "removes the site name from the title" do
     metadata(%(<title>Release notes | Example</title><meta property="og:site_name" content="Example">))[:title].should == "Release notes"
   end
@@ -98,6 +121,10 @@ RSpec.describe Nokodown::Metadata do
     metadata('<meta property="og:title" content="Trail Running Shoes for Women">', "<h1>Trail Running</h1>")[:title].should == "Trail Running Shoes for Women"
   end
 
+  it "does not cut at an underscore inside a file name" do
+    metadata("<title>install_guide_linux</title>", "<h1>install</h1>")[:title].should == "install_guide_linux"
+  end
+
   it "does not cut at a slash, which also joins words within a name" do
     metadata("<title>Rock / Pop Music Store Online</title>", "<h1>Rock</h1>")[:title]
       .should == "Rock / Pop Music Store Online"
@@ -108,15 +135,20 @@ RSpec.describe Nokodown::Metadata do
       .should == "İstanbul Gezi Rehberi"
   end
 
-  it "does not take a logo H1 for the page's name" do
-    title = "Example Corp | Industrial Widgets"
-    head = %(<meta property="og:title" content="#{title}">)
+  it "drops a logo H1's name from the title instead of taking it for the page's name" do
+    head = '<meta property="og:title" content="Example Corp | Industrial Widgets">'
 
-    metadata(head, '<header><h1><a href="/">Example Corp</a></h1></header>')[:title].should == title
-    metadata(head, '<h1><a href="https://example.com/index.html">Example Corp</a></h1>')[:title].should == title
-    metadata(head, '<h1><a href="/en-us/">Example Corp</a></h1>')[:title].should == title
-    metadata(head, '<h1><a href="/?ref=logo">Example Corp</a></h1>')[:title].should == title
-    metadata(head, '<header><h1 class="site-title">Example Corp</h1></header>')[:title].should == title
+    metadata(head, '<header><h1><a href="/">Example Corp</a></h1></header>')[:title].should == "Industrial Widgets"
+    metadata(head, '<h1><a href="https://example.com/index.html">Example Corp</a></h1>')[:title].should == "Industrial Widgets"
+    metadata(head, '<h1><a href="/en-us/">Example Corp</a></h1>')[:title].should == "Industrial Widgets"
+    metadata(head, '<h1><a href="/?ref=logo">Example Corp</a></h1>')[:title].should == "Industrial Widgets"
+    metadata(head, '<header><h1 class="site-title">Example Corp</h1></header>')[:title].should == "Industrial Widgets"
+  end
+
+  it "does not take a wiki page's H1 that links to index.php for the site's name" do
+    body = '<h1><a href="index.php?Ownership%20Rules">Ownership Rules</a></h1>'
+
+    metadata("<title>Ownership Rules - Example Wiki</title>", body)[:title].should == "Ownership Rules"
   end
 
   it "drops a book's name that its H1 repeats at the end of the title when the rest is a heading" do
@@ -141,11 +173,10 @@ RSpec.describe Nokodown::Metadata do
       .should == "Acme | Contact Us"
   end
 
-  it "keeps a 'Site | Page' title whose site name is an H1, a logo, or a heading in the site's header or footer" do
+  it "keeps a 'Site | Page' title whose site name is a plain H1 or a heading in the site's header or footer" do
     title = "City of Springfield | Parks and Recreation"
     page = "<main><h1>Parks and Recreation</h1></main>"
     site_headings = [
-      '<header><h1 class="site-title"><a href="/">City of Springfield</a></h1></header>',
       '<div class="masthead"><h2 class="site-name">City of Springfield</h2></div>',
       "<footer><h3>City of Springfield</h3></footer>"
     ]
@@ -153,6 +184,145 @@ RSpec.describe Nokodown::Metadata do
     site_headings.each { |site| metadata("<title>#{title}</title>", site + page)[:title].should == title }
     metadata("<title>City of Springfield » Parks and Recreation</title>", "<div><h1>City of Springfield</h1></div>#{page}")[:title]
       .should == "City of Springfield » Parks and Recreation"
+  end
+
+  it "drops the site's name as its domain spells it from either end of the title" do
+    url = "https://www.gta-series.com/it/armi.html"
+
+    metadata_at(url, "<title>Fucili d'assalto - GTA-Series.com</title>")[:title].should == "Fucili d'assalto"
+    metadata_at(url, "<title>GTA-Series.com | Fucili d'assalto</title>")[:title].should == "Fucili d'assalto"
+  end
+
+  it "drops a last part that names a short domain" do
+    metadata_at("https://www.jec.com.br/noticias/ingressos", "<title>Ingressos à venda | JEC</title>")[:title].should == "Ingressos à venda"
+  end
+
+  it "keeps a last part that only mentions the domain" do
+    title = "Tournament Chess Pieces for Sale Online from chessbazaar"
+
+    metadata_at("https://www.chessbazaar.com/chess-pieces/tournament.html", "<title>#{title}</title>", "<h1>Tournament Chess Pieces</h1>")[:title]
+      .should == title
+  end
+
+  it "keeps a leading site that the page's heading starts with" do
+    url = "https://github.com/webcompat/web-bugs/issues/231748"
+
+    metadata_at(url, "<title>github.com - video doesn't play</title>", "<h1>github.com - video doesn't play</h1>")[:title]
+      .should == "github.com - video doesn't play"
+  end
+
+  it "keeps a leading part that the page's heading is" do
+    url = "https://oauth2-proxy.github.io/oauth2-proxy/configuration/providers/github/"
+
+    metadata_at(url, "<title>GitHub | OAuth2 Proxy</title>", "<h1>GitHub</h1>")[:title].should == "GitHub"
+    metadata_at(url, "<title>GitHub | OAuth2 Proxy</title>", "<h1 class='logo'>GitHub</h1>")[:title].should == "OAuth2 Proxy"
+  end
+
+  it "takes the end of a title after parts that only name the site" do
+    metadata_at("https://www.soundstagexperience.com/index.php/features/686-best-headphones",
+                "<title>SoundStage! Xperience | SoundStageXperience.com - The Five Best Headphones</title>")[:title]
+      .should == "The Five Best Headphones"
+    metadata_at("https://www.example.com/news/1", "<title>Example | Example.com</title>")[:title].should == "Example"
+  end
+
+  it "keeps an end that only starts the site's name" do
+    head = '<meta property="og:site_name" content="Stack Overflow"><meta property="og:title" content="Recursion Java - Stack">'
+
+    metadata_at("https://stackoverflow.com/questions/46016822/recursion-java-stack", head, "<h1>Recursion Java - Stack</h1>")[:title]
+      .should == "Recursion Java - Stack"
+  end
+
+  it "keeps an end that only starts a word of the site's name" do
+    head = '<meta property="og:site_name" content="GitHub"><title>Training on Source Control - Git</title>'
+
+    metadata_at("https://github.com/someone/overview/issues/4", head, "<h1>Training on Source Control - Git</h1>")[:title]
+      .should == "Training on Source Control - Git"
+  end
+
+  it "does not take an application-name that repeats the page's title for the site's name" do
+    title = "Susijengin kasinoväitteet nousivat esiin murskatappion jälkeen – Lassi Tuovi vaikeni"
+    head = %(<meta property="og:site_name" content="Ilta-Sanomat"><meta property="og:title" content="#{title}">) +
+           %(<meta name="application-name" content="#{title}"><title>#{title}</title>)
+
+    metadata_at("https://www.is.fi/koripallo/art-2000012448162.html", head, "<h1>#{title}</h1>")[:title].should == title
+  end
+
+  it "keeps a declared title that names the site when the page's heading goes on from it" do
+    head = '<title>github.com · Issue #221135 · AdguardTeam/AdguardFilters · GitHub</title><meta property="og:site_name" content="GitHub">' \
+           '<script type="application/ld+json">{"@type":"DiscussionForumPosting","headline":"github.com"}</script>'
+
+    metadata_at("https://github.com/AdguardTeam/AdguardFilters/issues/221135", head, "<h1>github.com #221135</h1>")[:title].should == "github.com"
+  end
+
+  it "cuts the site's name from a title of thousands of parts in linear time" do
+    parts = Array.new(3000) { |index| "cheap flights #{index}" }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    title = metadata_at("https://www.example.com/travel/deals", "<title>#{parts.join(' | ')} | Example.com</title>")[:title]
+
+    (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).should < 2
+    title.should == parts.join(" | ")
+  end
+
+  it "takes the last part of a breadcrumb title that the site's name leads" do
+    metadata_at("http://www.gta-series.com/it/gta-5/armi.html", "<title>GTA-Series.com » GTA 5 » Armi » Fucili d'assalto</title>")[:title]
+      .should == "Fucili d'assalto"
+  end
+
+  it "keeps the page's own separators after a breadcrumb that the site's name leads" do
+    metadata_at("https://acme-blog.com/2020/rust/", "<title>Acme Blog » Blog Archive » Why we moved to Rust - Part 2</title>")[:title]
+      .should == "Why we moved to Rust - Part 2"
+    metadata_at("https://ppag.pl/dzien-1/", "<title>PPAG » Dzień 1 – Aby urosnąć, trzeba obumrzeć</title>")[:title]
+      .should == "Dzień 1 – Aby urosnąć, trzeba obumrzeć"
+  end
+
+  it "takes the <title> when the declared title only names the site" do
+    head = '<meta property="og:title" content="Seongnam Library"><title>Seongnam Library > Notices > Card spending report</title>'
+
+    metadata(head, '<h1 class="header-logo"><a href="/sn/index.do">Seongnam Library</a></h1>')[:title].should == "Card spending report"
+  end
+
+  it "keeps the site's name in the title of its home page" do
+    metadata_at("https://hughlupton.com/", "<title>Hugh Lupton - Storyteller</title>")[:title].should == "Hugh Lupton - Storyteller"
+  end
+
+  it "keeps the site's name in the title of a language's home page" do
+    metadata_at("https://hughlupton.com/en/", "<title>Hugh Lupton - Storyteller</title>")[:title].should == "Hugh Lupton - Storyteller"
+  end
+
+  it "cuts the title after the H1's words before the site's name" do
+    metadata_at("https://www.eventernote.com/events", "<title>June 2016 events and lives Eventernote</title>", "<h1>June 2016 events and lives</h1>")[:title]
+      .should == "June 2016 events and lives"
+  end
+
+  it "reads a URL given as bytes" do
+    url = "https://münchen.de/kultur/die-neue-bibliothek-%zz".b
+
+    metadata_at(url, "<title>Die neue Bibliothek - München.de</title>")[:title].should == "Die neue Bibliothek"
+  end
+
+  it "reads a line break in the H1 as a space between its words" do
+    body = "<h1>Máquinas de café<br><span>para caterings</span></h1>"
+
+    metadata("<title>Máquinas de café para caterings: guía de compra</title>", body)[:title].should == "Máquinas de café para caterings"
+  end
+
+  it "leaves styles and scripts set inside the H1 out of its text" do
+    body = "<h1><style>.css-1a{font-weight:700}</style><a href='/brand/bader'>Bader</a><br>" \
+           "<script>window.x = 1</script><span>The Cream Face Moisturizer</span></h1>"
+
+    metadata("<title>Bader The Cream Face Moisturizer, 50 ml for all skin types</title>", body)[:title].should == "Bader The Cream Face Moisturizer"
+  end
+
+  it "leaves a noscript copy of an image in the H1 out of its text" do
+    body = "<h1><img data-src='/a.jpg'><noscript><img src='/a.jpg' alt='x'></noscript>Council votes on the new bridge</h1>"
+
+    metadata("<title>Council votes on the new bridge: what it means</title>", body)[:title].should == "Council votes on the new bridge"
+  end
+
+  it "reads an H1 with a line break thousands of levels deep" do
+    body = "<h1>Deep#{'<span>' * 20_000}<br>heading#{'</span>' * 20_000}</h1>"
+
+    Thread.new { metadata_at("https://example.com/deep-heading", "<title>Deep heading</title>", body)[:title] }.value.should == "Deep heading"
   end
 
   it "does not match an H1 without words to the end of a title without words" do

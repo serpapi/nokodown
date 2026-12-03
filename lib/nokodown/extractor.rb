@@ -7,6 +7,7 @@ module Nokodown
     MIN_ARTICLE_LENGTH = 500
     CONDITIONAL_SHARE = 0.5
     REMOVED_LINK_SHARE = 0.5
+    TITLE_BLOCKS = 3
     MIN_BUDGET = 1000
     # A paragraph that long makes the excerpt when the page gives none.
     EXCERPT_MIN = 80
@@ -25,6 +26,8 @@ module Nokodown
     end
 
     def call
+      return result([], {}, :none) if Charset.binary?(@html.to_s)
+
       Dom.caching_signatures { extract }
     end
 
@@ -32,7 +35,7 @@ module Nokodown
 
     def extract
       doc = Nokolexbor::HTML(Charset.utf8(@html.to_s))
-      metadata = Metadata.new(doc).to_h
+      metadata = Metadata.new(doc, @url).to_h
       urls = UrlResolver.new(@url, doc.at_css("base[href]")&.[]("href"))
       body = doc.at_css("body")
       return result([], metadata, :none) if body.nil?
@@ -40,6 +43,7 @@ module Nokodown
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
       nodes, mode = select_content(body, metadata[:page_type], product_page)
+      ProtectedEmails.reveal(nodes)
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
     end
@@ -64,17 +68,19 @@ module Nokodown
       more = renderer.cut?
       blocks = Markdown::Cleanup.call(rendered, renderer.rendered_images, full: mode == :full, more: more)
       h1 = blocks.any? { |block| block.kind == :heading && block.level == 1 }
-      blocks = with_title(blocks, metadata[:title]) if @title
-      [blocks, !more || settled?(blocks, h1, renderer.rendered_images, nodes, metadata)]
+      opening = blocks.size >= TITLE_BLOCKS || blocks.any? { |block| block.kind == :heading }
+      blocks = with_title(blocks, metadata) if @title
+      [blocks, !more || settled?(blocks, h1, opening, renderer.rendered_images, nodes, metadata)]
     end
 
     # An image whose copies so far are all redundant can still have one that
     # is not; a page title depends on the first H1, which must be among the
-    # blocks or nowhere; the excerpt, when the page gives none, on the first
-    # long paragraph.
-    def settled?(blocks, h1, images, nodes, metadata)
+    # blocks or nowhere, and a site-name title on the opening blocks; the
+    # excerpt, when the page gives none, on the first long paragraph.
+    def settled?(blocks, h1, opening, images, nodes, metadata)
       return false if images.each_value.any?(&:redundant)
       return false if @title && !h1 && metadata[:title] && nodes.any? { |node| node.name == "h1" || node.at_css("h1") }
+      return false if @title && !opening && metadata[:title] && metadata[:site].name?(metadata[:title])
       return false if metadata[:excerpt].nil? && blocks.none? { |block| long_paragraph?(block) }
 
       blocks.sum { |block| block.text.length + 2 } - 2 >= @max_length
@@ -175,22 +181,28 @@ module Nokodown
     end
 
     # One H1 at the top: the page's own if the content opens with one,
-    # otherwise the metadata title, replacing a near-duplicate heading right
-    # below it.
+    # otherwise the metadata title, replacing a near-duplicate heading or
+    # unlinked line right below it.
     # Nothing found stays empty, so a script-rendered shell or a bot wall does
     # not pass for a page; Result#title still has the title.
-    def with_title(blocks, title)
+    def with_title(blocks, metadata)
+      title = metadata[:title]
       return blocks if blocks.empty?
 
       first_h1 = blocks.find { |block| block.kind == :heading && block.level == 1 }
       return demote_h1s(blocks, first_h1) if first_h1 && (title.nil? || page_heading?(blocks, first_h1, title))
       return blocks if title.nil?
+      return blocks if metadata[:site].name?(title) && !metadata[:site].heading?(title) && blocks.first(TITLE_BLOCKS).any? { |block| block.kind == :heading }
 
-      duplicate = blocks.first(3).find do |block|
-        block.kind == :heading && Dom.similarity(title, Markdown::Cleanup.heading_text(block)) > TITLE_SIMILARITY
-      end
+      duplicate = blocks.first(TITLE_BLOCKS).find { |block| repeats_title?(block, title) }
       rest = demote_h1s(blocks.reject { |block| block.equal?(duplicate) }, nil)
       [Markdown::Block.new(:heading, "# #{Markdown::Text.escape(title)}", 1)] + rest
+    end
+
+    def repeats_title?(block, title)
+      return Dom.similarity(title, Markdown::Cleanup.heading_text(block)) > TITLE_SIMILARITY if block.kind == :heading
+
+      block.kind == :paragraph && !block.text.include?("](") && Markdown::Text.plain(block.text) == title
     end
 
     # When the page's title block is left out of the content, the first H1

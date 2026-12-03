@@ -73,6 +73,56 @@ RSpec.describe Nokodown do
       Nokodown.to_markdown(html).should start_with("Photo by Ben Hon for Resy\n\n# The Resy Guide to the Michelin Winners")
     end
 
+    it "drops a line below the title that only repeats it" do
+      body = "<p><b>Fucili d'assalto</b></p><p>#{'The assault rifles of GTA 5 differ in damage, range and fire rate. ' * 3}</p>"
+      html = "<title>Fucili d'assalto</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html).should start_with("# Fucili d'assalto\n\nThe assault rifles")
+    end
+
+    it "keeps a linked line below the title that repeats it" do
+      body = "<p><a href='/news/fucili'>Fucili d'assalto</a></p><p>#{'The assault rifles of GTA 5 differ in damage, range and fire rate. ' * 3}</p>"
+      html = "<title>Fucili d'assalto</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://example.com/")
+              .should start_with("# Fucili d'assalto\n\n[Fucili d'assalto](https://example.com/news/fucili)\n\nThe assault rifles")
+    end
+
+    it "keeps a line below the title that differs from it in case" do
+      body = "<p>git branch -D</p><p>#{'Delete a branch even when it holds commits no other branch has. ' * 3}</p>"
+
+      Nokodown.to_markdown("<title>git branch -d</title><body><article>#{body}</article></body>")
+              .should start_with("# git branch -d\n\ngit branch -D\n\nDelete a branch")
+    end
+
+    it "keeps the site's name heading the content on its home page" do
+      body = "<p>#{'Arcade game with a bouncing ball, cosmic levels and endless runs to beat. ' * 3}</p>"
+      html = "<title>Chickenin Route - Arcade Game</title><body><article><h1>Chickenin Route</h1>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://www.chickenin-route.top/it/").should start_with("# Chickenin Route\n\nArcade game")
+    end
+
+    it "does not head content that has its own heading with a title that only names the site" do
+      body = "<h2>David Hellenius</h2><p>#{'Swedish presenter, comedian and actor, known for his television shows. ' * 3}</p>"
+      html = "<title>Edisonline SK</title><body><article>#{body}</article></body>"
+
+      Nokodown.to_markdown(html, url: "https://edisonline.sk/catalog/category/person").should start_with("## David Hellenius\n\nSwedish")
+    end
+
+    it "heads content with a title that names the site when the page's H1 is that title" do
+      body = "<h1>Google</h1><h2>About this app</h2><p>#{'Search, browse and get answers on the go. ' * 3}</p>"
+      html = "<title>Google - Apps on Google Play</title><body>#{body}</body>"
+
+      Nokodown.to_markdown(html, url: "https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox")
+              .should start_with("# Google\n\n## About this app")
+    end
+
+    it "heads content with a title that its application-name repeats" do
+      html = '<title>Route 38</title><meta name="application-name" content="Route 38"><main><h2>Stops</h2><p>Central Station, then Riverside.</p></main>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/routes/38").should start_with("# Route 38\n\n## Stops")
+    end
+
     it "accepts nil" do
       Nokodown.extract(nil).markdown.should == ""
     end
@@ -539,6 +589,52 @@ RSpec.describe Nokodown do
     end
   end
 
+  describe "protected email addresses" do
+    it "decodes the addresses Cloudflare hides" do
+      link = '<a href="/cdn-cgi/l/email-protection#f79494b7989492969984969192838e8385969e999e9990d994989a">' \
+             '<span class="__cf_email__" data-cfemail="36555576595553575845575053424f4244575f585f58511855595b">[email&#160;protected]</span></a>'
+      html = "<p>Questions about your certificate? Write to #{link} and we will answer within a day.</p>"
+
+      markdown = Nokodown.to_markdown(html, url: "https://www.oceansafetytraining.com/cert", title: false)
+      markdown.should include("cc@oceansafetytraining.com and")
+      markdown.should_not include("protected")
+    end
+
+    it "links an address that Cloudflare's link only wraps" do
+      html = '<p>Write to <a href="/cdn-cgi/l/email-protection">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "Write to mailto:help@example.com today."
+    end
+
+    it "leaves other links under the same path alone" do
+      html = '<p>See <a href="/cdn-cgi/l/email-protection-help">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "See [help@example.com](https://example.com/cdn-cgi/l/email-protection-help) today."
+      html = '<p>See <a href="/docs/cdn-cgi/l/email-protection">help@example.com</a> today.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false)
+              .should == "See [help@example.com](https://example.com/docs/cdn-cgi/l/email-protection) today."
+    end
+
+    it "keeps a reply whose decoded address would make its links look like a menu" do
+      html = '<h2>Development</h2><p>Stay tuned here to hear more about new releases and features!</p>' \
+             '<div><a href="/topic/4" aria-label="Last post"></a><a href="/topic/4" aria-label="Last post"></a>' \
+             '@<a href="/cdn-cgi/l/email-protection" class="__cf_email__" ' \
+             'data-cfemail="65011604090c0b25080c16160e001c4b0009090c0104034b1710">[email&#160;protected]</a> Hello!</div>'
+
+      Nokodown.to_markdown(html, url: "https://community.nodebb.org/", title: false)
+              .should include("dsalin@misskey.ellidaf.ru Hello!")
+    end
+
+    it "keeps the text of an element whose code holds no address" do
+      html = '<p>Set <span data-cfemail="0040">your preferred contact method</span>.</p>'
+
+      Nokodown.to_markdown(html, url: "https://example.com/", title: false).should == "Set your preferred contact method."
+    end
+  end
+
   describe "deeply nested markup" do
     # Puma serves requests in threads, whose stack is much smaller than the
     # main thread's.
@@ -602,6 +698,7 @@ RSpec.describe Nokodown do
     # that turns into a run, and a section label in an outline.
     {
       "a late H1" => ["<title>Flood night</title><article>%<prose>s<h1>Flood night</h1>%<one>s</article>", {}],
+      "a site title over a long opening" => ["<title>Harbor News</title><meta property='og:site_name' content='Harbor News'><main><p>%<long>s</p><h2>Recent</h2>%<one>s</main>", {}],
       "a thumbnail" => ["<article><p><a href='/story'><img src='/photo.jpg'></a> <a href='/story'>Story</a> %<sentence>s</p>%<prose>s<p><img src='/photo.jpg'></p>%<one>s</article>", { title: false }],
       "the excerpt" => ["<body>%<lines>s%<prose>s</body>", { main_content: false, title: false }],
       "a loose list" => ["<head><meta name='description' content='A list'></head><body><ul>%<items>s<li><p>Last</p><p>item</p></li></ul></body>", { main_content: false, title: false }],
@@ -777,6 +874,25 @@ RSpec.describe Nokodown do
     end
   end
 
+  describe "markup escaped into alt text" do
+    def convert(body)
+      Nokodown.to_markdown("<body>#{body}</body>", url: "https://example.com/page", title: false)
+    end
+
+    it "reads alt text that holds escaped markup as text" do
+      convert('<p><img src="/pinot.jpg" alt="2020 Pinot Noir &lt;br /&gt; Presqu’ile Vineyard"></p>')
+        .should == "![2020 Pinot Noir Presqu’ile Vineyard](https://example.com/pinot.jpg)"
+      convert('<p><img src="/b.jpg" alt="Spot the anomaly?&lt;br&gt;&lt;small&gt;Photo by Ricardo&lt;/small&gt;"></p>')
+        .should == "![Spot the anomaly? Photo by Ricardo](https://example.com/b.jpg)"
+    end
+
+    it "keeps an alt text's own less-than signs and a tag it names" do
+      convert('<p><img src="/a.jpg" alt="Pick 1 &lt; 2 &lt;br&gt; or x&lt;y &lt;br/&gt;and y&gt;z"></p>')
+        .should == "![Pick 1 < 2 or x\\<y and y>z](https://example.com/a.jpg)"
+      convert('<p><img src="/c.jpg" alt="30 Years of &lt;br&gt; Tags"></p>').should == "![30 Years of \\<br> Tags](https://example.com/c.jpg)"
+    end
+  end
+
   describe "encodings" do
     it "transcodes binary input using the declared charset" do
       html = "<html><head><meta charset=\"windows-1252\"></head><body><p>caf\xE9</p></body></html>".b
@@ -786,6 +902,172 @@ RSpec.describe Nokodown do
 
     it "drops invalid UTF-8 bytes" do
       Nokodown.to_markdown("<p>a\xFFb</p>", title: false).should == "ab"
+    end
+
+    it "reads a page declared Latin-1 as Windows-1252" do
+      html = "<meta charset=iso-8859-1><p>\x93Caf\xE9\x94 \x96 open</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "“Café” – open"
+    end
+
+    it "reads the charset of a <meta> deep in the head" do
+      html = "<head><script>#{"x" * 5000}</script><meta charset=windows-1254></head><p>K\xFDble y\xF6n\xFC</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Kıble yönü"
+    end
+
+    it "reads the encoding of an XML declaration" do
+      html = "<?xml version=\"1.0\" encoding=\"windows-1251\"?><html><body><p>\xCF\xF0\xE8\xE2\xE5\xF2</p></body></html>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет"
+    end
+
+    it "reads bytes that are UTF-8 as UTF-8 whatever the page declares" do
+      html = "<meta charset=windows-1251><p>Привет, мир</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет, мир"
+    end
+
+    it "detects the encoding of a page that declares none" do
+      {
+        "Windows-1252" => "Ein schöner Tag für große Äpfel und süße Öle",
+        "Windows-1251" => "Добро пожаловать на наш форум о рыбалке",
+        "KOI8-R" => "Добро пожаловать на наш форум о рыбалке",
+        "Shift_JIS" => "今日はとても良い天気ですね。散歩に行きましょう。",
+        "GBK" => "欢迎来到我们的网站，这里有最新的产品信息。",
+        "EUC-KR" => "우리 웹사이트에 오신 것을 환영합니다. 최신 소식을 확인하세요.",
+        "Big5" => "歡迎來到我們的網站，這裡有最新的產品資訊。",
+        "EUC-JP" => "今日はとても良い天気ですね。散歩に行きましょう。"
+      }.each do |encoding, text|
+        Nokodown.to_markdown("<p>#{text}</p>".encode(encoding).b, title: false).should == text
+      end
+    end
+
+    it "reads UTF-16 by its byte order mark" do
+      %w[UTF-16LE UTF-16BE].each do |encoding|
+        Nokodown.to_markdown("\uFEFF<p>Grüße aus Köln</p>".encode(encoding).b, title: false).should == "Grüße aus Köln"
+      end
+    end
+
+    it "reads a page that declares no charset in the legacy encoding of its language" do
+      {
+        "cs" => ["Windows-1250", "Předsedou Poslanecké sněmovny byl zvolen poslanec, Kancelář"],
+        "pl" => ["ISO-8859-2", "Zażółć gęślą jaźń, źdźbło trawy"],
+        "el" => ["Windows-1253", "Καλώς ήρθατε στην ιστοσελίδα μας"],
+        "tr" => ["Windows-1254", "Türkçe ağırlıklı şarkı sözleri"]
+      }.each do |lang, (encoding, text)|
+        Nokodown.to_markdown(%(<html lang="#{lang}"><p>#{text}</p>).encode(encoding).b, title: false).should == text
+      end
+    end
+
+    it "reads accented pairs inside words as Western, not as Han" do
+      html = "<p>Anota\xE7\xF5es e informa\xE7\xF5es da legisla\xE7\xE3o: administra\xE7\xE3o, cat\xE1logo, in\xEDcio, " \
+             "respons\xE1vel, situa\xE7\xE3o, publica\xE7\xF5es, altera\xE7\xF5es, revoga\xE7\xE3o</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Anotações e informações da legislação: administração, catálogo, " \
+                                                          "início, responsável, situação, publicações, alterações, revogação"
+    end
+
+    it "reads GBK's euro sign" do
+      Nokodown.to_markdown("<meta charset=gbk><p>Total: \x8010.00</p>".b, title: false).should == "Total: €10.00"
+    end
+
+    it "reads Big5 as browsers do, with the characters of Big5-HKSCS" do
+      html = "<meta charset=big5><p>\xA6\xAC\xBDL\xBB\xF9\xA1\xFE\xAF\xC2\xAFq\xA1A1777\xA6~\xA1\xE31855\xA6~ \x87\x40</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "收盤價／純益，1777年～1855年 䏰"
+    end
+
+    it "reads stray bytes in UTF-8 as Windows-1252" do
+      html = "<meta charset=utf-8><p>Ünïcödé text, Reykjav\xEDk \xA9 2020</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Ünïcödé text, Reykjavík © 2020"
+    end
+
+    it "reads stray bytes in UTF-8 in the single-byte charset that the page declares" do
+      html = "<meta charset=windows-1251><p>Привет, мир, \xB9 5</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Привет, мир, № 5"
+    end
+
+    it "reads a Western page's runs that are UTF-8 by chance as Windows-1252" do
+      html = "<meta charset=iso-8859-1><p>\x84Ohne Unterla\xDF\x93, sagt K\xF6ln, caf\xE9\xA0\xBB \x96 und caf\xC3\xA9</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "„Ohne Unterlaß“, sagt Köln, café » – und café"
+    end
+
+    it "reads an accented capital and the sign after it on a Western page as Windows-1252" do
+      html = "<meta charset=windows-1252><p>\xC7\x92a \xE9t\xE9, \xABEL S\xCD\xBB, 615 \xC5\xB2 et caf\xC3\xA9</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Ç’a été, «EL SÍ», 615 Å² et café"
+    end
+
+    it "drops what is left of a character cut off" do
+      html = "<meta charset=utf-8><p>Zażółć gęślą jaźń przekaza\xC4...</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Zażółć gęślą jaźń przekaza..."
+    end
+
+    it "undoes UTF-8 read as Windows-1252 among stray bytes" do
+      html = "<p>CafÃ© crÃ¨me, itâ€™s ÐŸÑ€Ð¸Ð²ÐµÑ‚ Ã¢â‚¬â€œ twice, Reykjav\xEDk</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Café crème, it’s Привет – twice, Reykjavík"
+    end
+
+    it "drops a misread run that reads back as control characters only" do
+      Nokodown.to_markdown("<p>Fall 2017, Reykjav\xEDk</p><p>ÂŽ</p>".b, title: false).should == "Fall 2017, Reykjavík"
+    end
+
+    it "keeps valid UTF-8 that looks misread, as pages about encodings quote it" do
+      Nokodown.to_markdown("<p>Statt „ä“ stand dort „Ã¤“.</p>".b, title: false).should == "Statt „ä“ stand dort „Ã¤“."
+    end
+
+    it "keeps letters that only look like UTF-8 read as Windows-1252" do
+      html = "<p>Spaß\u00A0an der « identité\u00A0» und 2×–3×, Reykjav\xEDk</p>".b
+
+      Nokodown.to_markdown(html, title: false).should == "Spaß an der « identité » und 2×–3×, Reykjavík"
+    end
+
+    it "reads UTF-8 with a stray byte quickly when its letters come before signs" do
+      text = "phí” lệ, áš " * 50_000
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      html = Nokodown::Charset.utf8("<p>#{text}\xA9 2020</p>".b)
+
+      (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).should < 1
+      html.should == "<p>#{text}© 2020</p>"
+    end
+
+    it "returns nothing for a PDF, an image or an archive served as a page" do
+      ["%PDF-1.6\r%\xE2\xE3\xCF\xD3\r\n1 0 obj <</Type /Catalog>> endobj", "\x89PNG\r\n\x1A\n\x00\x00\x00\rIHDR",
+       "PK\x03\x04\x14\x00\x00\x00<html><p>Inside</p>"].each do |body|
+        result = Nokodown.extract(body.b)
+
+        result.markdown.should == ""
+        result.mode.should == :none
+      end
+    end
+
+    it "returns nothing for a body made mostly of control bytes" do
+      body = "<html><body><p>Download</p>#{"\x01\x9C\x00\x12\xF3\x07ab" * 200}</body></html>".b
+
+      Nokodown.extract(body).markdown.should == ""
+    end
+
+    it "does not take UTF-16 without a byte order mark for binary" do
+      Nokodown::Charset.binary?("<html><body><p>Grüße aus Köln</p></body></html>".encode("UTF-16LE").b).should be false
+    end
+
+    it "drops byte order marks and keeps replacement characters the page shows" do
+      Nokodown.to_markdown("\uFEFF<p>a\uFEFFb, shown as \uFFFD</p>".b, title: false).should == "ab, shown as \uFFFD"
+    end
+
+    it "reads a string typed as UTF-16 or UTF-32, or UTF-16 bytes with a byte order mark" do
+      html = "<p>日本語のニュースを読む。こちらは記事の本文です。</p>"
+
+      %w[UTF-16LE UTF-16BE UTF-32LE].each do |encoding|
+        Nokodown.to_markdown(html.encode(encoding), title: false).should == "日本語のニュースを読む。こちらは記事の本文です。"
+        Nokodown.to_markdown("\uFEFF#{html}".encode(encoding).b, title: false).should == "日本語のニュースを読む。こちらは記事の本文です。" unless encoding == "UTF-32LE"
+      end
     end
   end
 end
