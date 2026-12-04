@@ -18,6 +18,10 @@ module Nokodown
       REPEATED_RUN_MIN = 2
       REPEATED_QUOTE_SHARE = 0.5
       QUOTE_OPENING = 12
+      # A heading that is one link, on its line in a list: indentation and
+      # maybe the item's marker, then the heading.
+      LIST_HEADING = /\A(\ *(?:(?:[-*+]|\d+\.)\ )?)
+                      (\#{1,6}\ \[(?:\\.|[^\\\[\]`])+\]\((?:[^()\s]|\([^()\s]*\))*\))\z/x.freeze
       # Not before a lowercase word or a number, as after "e.g." or "v.".
       # Matched from the first mark of a run and without backtracking, so a long
       # run of dots is not rescanned from each one on Ruby 2.7.
@@ -45,7 +49,8 @@ module Nokodown
         blocks = without_open_end(blocks) if more
         blocks = trim_rules(blocks)
         blocks = drop_empty_sections(blocks)
-        images.empty? ? blocks : ImageCleanup.new(images).call(blocks)
+        blocks = ImageCleanup.new(images).call(blocks) unless images.empty?
+        blocks.map { |block| block.kind == :list ? without_repeated_headings(block) : block }
       end
 
       # Separators and stray marks ("•", "...", a zero-width joiner).
@@ -253,6 +258,37 @@ module Nokodown
         return false if headings.size < TITLE_LIST_MIN
 
         headings.count { |heading| heading.text.match?(LINKED_HEADING) } * 2 > headings.size
+      end
+
+      # Card markup can write each card's linked title twice in a row, once
+      # per layout; outside lists the second copy already goes. Last, so no
+      # other step reads the list without it. Lists with code stay, and so
+      # do one or two repeats, which are the writer's, not a template's.
+      def without_repeated_headings(block)
+        text = block.text
+        return block unless text.include?("# [") && !text.include?("```") && !text.include?("~~~")
+
+        lines = text.split("\n", -1)
+        dropped = lines.each_index.select { |index| repeated_heading?(lines, index) }
+        return block if dropped.map { |index| lines[index].strip }.uniq.size < TITLE_LIST_MIN
+
+        dropped = (dropped + dropped.map(&:succ)).to_set
+        Block.new(:list, lines.reject.with_index { |_, index| dropped.include?(index) }.join("\n"))
+      end
+
+      # The line repeats the linked heading two lines up at the same
+      # indentation, the first copy maybe opening the item; blank lines
+      # around both, and the item goes on after, so the list keeps its shape.
+      def repeated_heading?(lines, index)
+        return false if index < 2 || lines[index - 1] != "" || lines[index + 1] != ""
+        return false unless index == 2 || lines[index - 3] == ""
+
+        line, first, after = lines.values_at(index, index - 2, index + 2)
+        indent, heading = line.match(LIST_HEADING)&.captures
+        return false unless indent && !indent.match?(/\S/) && after&.start_with?(indent) && after.match?(/\A *\S/)
+
+        prefix, first_heading = first.match(LIST_HEADING)&.captures
+        prefix && prefix.length == indent.length && first_heading == heading
       end
 
       def heading_text(block)

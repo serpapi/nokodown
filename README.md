@@ -175,6 +175,8 @@ region, or most of the page's text, is never removed because of its class name.
    other scripts as 2^(n-1) and a_n, and video embeds and native players as
    links. Text is escaped only where it would otherwise change meaning.
    Email addresses that Cloudflare hides ("[email protected]") are decoded.
+   A linked heading written twice in a row goes, and so do card titles a
+   list writes twice in a row.
 
 ## Quality
 

@@ -826,6 +826,16 @@ RSpec.describe "Markdown conversion" do
       convert('<ul><li><input type="checkbox" checked> Done</li><li><input type="checkbox"> Todo</li></ul>').should == "- [x] Done\n- [ ] Todo"
     end
 
+    it "drops card titles written twice in a row in list items, from main content only" do
+      title = ->(n) { "<h3><a href='/p/#{n}'>Boot #{n}</a></h3>" }
+      card = ->(n) { "<li>#{title[n] * 2}<p>$#{n}</p></li>" }
+      html = "<ul>#{(1..3).map(&card).join}<li><h3>Output</h3><h3>Output</h3><p>First run</p></li></ul>"
+      convert(html).scan("### [Boot 1]").size.should == 2
+      convert_content(html).should == (1..3).map { |n| "- ### [Boot #{n}](https://example.com/p/#{n})\n\n  $#{n}" }
+                                            .join("\n\n") + "\n\n- ### Output\n\n  ### Output\n\n  First run"
+      convert_content("<ul>#{(1..2).map(&card).join}</ul>").scan("### [Boot 1]").size.should == 2
+    end
+
     it "drops bullets and repeated numbers typed into items" do
       html = "<ul><li>Zero</li><li>• One</li><li>•Two</li></ul><ol><li><span>1.</span> First</li><li>2. Second</li></ol>"
       convert(html).should == "- Zero\n- One\n- Two\n\n1. First\n2. Second"
