@@ -103,16 +103,17 @@ module Nokodown
 
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
-      # changed after it.
+      # changed after it, and Teasers unless attribution changes it.
       stats = Boilerplate.new(body).call.stats
       if product_page
         ProductReviews.new(body).call
         stats = nil
       end
+      stats ||= Stats.new(body)
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
       attribution&.write(selection.nodes)
       # On a forum thread, the forum's other threads ("Similar threads").
-      teasers = page_type == :forum ? Teasers.new(body, @url, urls).call : {}
+      teasers = page_type == :forum ? Teasers.new(body, @url, urls, attribution ? nil : stats).call(selection.nodes) : {}
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
         return [lead + Teasers.strip(cleaned_article(selection.nodes, page_type), teasers), :article]
