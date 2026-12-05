@@ -104,7 +104,8 @@ module Nokodown
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it.
-      stats = Boilerplate.new(body).call.stats
+      boilerplate = Boilerplate.new(body).call
+      stats = boilerplate.stats
       if product_page
         ProductReviews.new(body).call
         stats = nil
@@ -117,6 +118,7 @@ module Nokodown
       end
 
       Pruner.new(selection.nodes, :page).call
+      boilerplate.menu_header&.remove
       [selection.nodes, :page]
     end
 

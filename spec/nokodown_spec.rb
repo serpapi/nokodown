@@ -204,6 +204,23 @@ RSpec.describe Nokodown do
       markdown.should_not include("Autoscaling")
     end
 
+    it "drops a site header of label links that outweighs a short post, and keeps the post's byline" do
+      labels = Array.new(80) { |index| "<li><a href=\"/search/label/topic-#{index}\">Topic #{index}</a> (#{900 - index})</li>" }
+      html = "<div id=\"header\"><ul>#{labels.join}</ul></div><h1>Spring planting at the community garden</h1>" \
+             '<div class="post-info"><div class="author">Posted by Dana Reyes</div>' \
+             '<div class="date"><a href="/2025/04/spring-planting.html">Thursday, April 3, 2025</a></div></div>' \
+             '<div class="post-body" itemprop="articleBody"><p>Volunteers planted forty beds of beans and squash on ' \
+             'Saturday morning, and the children painted the new signs.</p><p>The garden opens to visitors every weekend ' \
+             'until the end of October.</p></div>'
+
+      markdown = extract(html)
+
+      markdown.should_not include("Topic 1")
+      markdown.should include("Posted by Dana Reyes")
+      markdown.should include("[Thursday, April 3, 2025](https://example.com/2025/04/spring-planting.html)")
+      markdown.should include("until the end of October.")
+    end
+
     it "drops the cart controls of product cards and the links beside them" do
       categories = '<div><a href="/c/cups">Cups</a> <a href="/c/jugs">Jugs</a> <a href="/c/bowls">Bowls</a></div>'
       card = '<li><a href="/p/mug"><img src="/mug.jpg" alt="Stoneware mug"><h2>Stoneware mug</h2></a><span>$18</span>' \
