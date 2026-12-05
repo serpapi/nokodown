@@ -238,5 +238,71 @@ RSpec.describe Nokodown::Pruner do
 
       ["Jo Pine", "Related reading", "How to choose", "Women"].each { |noise| text.should_not include(noise) }
     end
+
+    it "keeps the sections a wiki titles with a label" do
+      sections = "<h2>Read also</h2><ul><li><a href='/wiki/Kwete'>Kwete</a></li></ul>" \
+                 "<p><b>関連記事</b></p><ul><li><a href='/wiki/Fugue'>フーガ</a></li></ul>" \
+                 "<ul><li>関連記事：<a href='/wiki/Oregon'>オレゴン州の郵便投票</a></li>" \
+                 "<li>(see also <a href='/wiki/Yugambeh'>Yugambeh peoples</a>)</li></ul>"
+      root = content("#{story}#{sections}")
+      described_class.new([root], :article, conditional: false).call
+
+      ["Read also", "Kwete", "フーガ", "オレゴン州の郵便投票", "Yugambeh"].each do |text|
+        Nokodown::Dom.text(root).should include(text)
+      end
+    end
+
+    it "reads a label after a bracket or a guillemet" do
+      lines = "<p>» Related Reading: <a href='/news/8'>Port strike ends after two weeks of talks</a></p>" \
+              "<p>[Related: <a href='/news/7'>Ferry fares rise again in the spring</a>]</p>"
+      root = content("#{story}#{lines}")
+      described_class.new([root], :article, conditional: false).call
+
+      ["Related", "Port strike", "Ferry fares"].each { |text| Nokodown::Dom.text(root).should_not include(text) }
+    end
+
+    it "keeps references and fields that docs mark with an icon, a guillemet, a prompt or a key" do
+      refs = "<ul><li><p>💡 See also <a href='/docs/nextflow'>Using Nextflow</a></p></li></ul>" \
+             "<h2><a href='#see-also'>»</a> See Also</h2><ul><li><a href='/docs/eip'>aws_eip</a></li></ul>" \
+             "<ul><li>»Don't Miss« – <a href='/wiki/Band'>The Harbour Band</a></li></ul>" \
+             "<p><code>&gt;&gt; Read more:</code></p><p><a href='/catalog'>City archive catalog</a></p>" \
+             "<ul><li><code>[related]</code> – <a href='/docs/related'>Related content setup</a></li>" \
+             "<li><code>[related]</code> – <a href='/docs/indices'><code>[[related.indices]]</code></a></li></ul>" \
+             "<ul><li><img src='/i.png'> <a href='/go'>[Must Read] Quick Start</a> <a href='#fn1'>[1]</a></li></ul>" \
+             "<ul><li><tt>[related]</tt> – <a href='/docs/indices'>[[related.indices]]</a></li></ul>" \
+             "<p><a href='#see-also'>»</a> See also</p><ul><li><a href='/docs/vpc'>aws_vpc</a></li></ul>" \
+             "<table><tr><td><p><span>» related</span></p></td><td><a href='/format'>Fetching</a></td></tr></table>" \
+             "<ul><li><span class='literal'>» See also:</span> <a href='/docs/chroma'>chroma.md</a></li>" \
+             "<li><p>» <code>related</code></p><dl><dt>Endpoint</dt><dd><a href='/fetch'>Fetch it</a></dd></dl></li></ul>"
+      root = content("#{story}#{refs}")
+      described_class.new([root], :article, conditional: false).call
+
+      kept = ["Using Nextflow", "aws_eip", "The Harbour Band", "City archive", "Related content", "indices]]", "Quick"]
+      (kept + ["aws_vpc", "» related", "Fetching", "chroma.md", "Fetch it"]).each do |text|
+        Nokodown::Dom.text(root).should include(text)
+      end
+    end
+
+    it "keeps a link whose own title opens with a mark and a label's words" do
+      link = "<a href='/page/2626'>» Read more about small claims court (KLS)</a>"
+      more = "<p><strong>More:</strong> 2024 <a href='/r.pdf'>PDF</a></p>"
+      root = content("#{story}<h3>Small Claims Court</h3><p>#{link}</p>#{more}")
+      described_class.new([root], :article, conditional: false).call
+
+      Nokodown::Dom.text(root).should include("small claims court (KLS)")
+      Nokodown::Dom.text(root).should include("2024")
+    end
+
+    it "keeps a quoted title, an option or a reference whose first word is a label's" do
+      songs = "<ul><li>\"<a href='/wiki/Watch_That_Man'>Watch That Man</a>\"</li>" \
+              "<li>\"<b>Popular</b>\" – <a href='/wiki/K'>Kristin Chenoweth</a></li><li><code>--watch</code></li>" \
+              "<li>↑ More, Thomas: <a href='/u'>Utopia</a></li></ul>"
+      root = content("#{story}#{songs}")
+      described_class.new([root], :article, conditional: false).call
+
+      ["Watch That Man", "Kristin Chenoweth", "--watch", "More, Thomas"].each do |title|
+        Nokodown::Dom.text(root).should include(title)
+      end
+    end
   end
 end
