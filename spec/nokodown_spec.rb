@@ -695,7 +695,8 @@ RSpec.describe Nokodown do
     # Pages long enough for rendering to stop early, each with something
     # the whole content decides later on: a headline far down, a thumbnail
     # shown again without its link, the excerpt, a list's spacing, a repeat
-    # that turns into a run, and a section label in an outline.
+    # that turns into a run, a link text that names a second page, and a
+    # section label in an outline.
     {
       "a late H1" => ["<title>Flood night</title><article>%<prose>s<h1>Flood night</h1>%<one>s</article>", {}],
       "a site title over a long opening" => ["<title>Harbor News</title><meta property='og:site_name' content='Harbor News'><main><p>%<long>s</p><h2>Recent</h2>%<one>s</main>", {}],
@@ -703,6 +704,9 @@ RSpec.describe Nokodown do
       "the excerpt" => ["<body>%<lines>s%<prose>s</body>", { main_content: false, title: false }],
       "a loose list" => ["<head><meta name='description' content='A list'></head><body><ul>%<items>s<li><p>Last</p><p>item</p></li></ul></body>", { main_content: false, title: false }],
       "a repeated run" => ["<article><p>%<long>s</p>%<one>s%<filler>s<p>%<long>s</p>%<one>s%<prose>s</article>", { title: false }],
+      "a link to two pages" => ["<article><p><a href='/a'>Docs</a> %<sentence>s</p>" \
+                                "<p>Read <a href='/a'>Docs</a> again.</p>%<prose>s" \
+                                "<p>Or <a href='/b'>Docs</a>.</p>%<one>s</article>", { title: false }],
       "an outline" => ["<head><meta name='description' content='Outline'></head><body><article><h1>Outline</h1>%<headings>s%<one>s</article></body>", { title: false }]
     }.each do |name, (template, options)|
       it "gives the start of the whole conversion of a page with #{name}" do

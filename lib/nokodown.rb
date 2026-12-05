@@ -33,6 +33,7 @@ require_relative "nokodown/markdown/table"
 require_relative "nokodown/markdown/renderer"
 require_relative "nokodown/markdown/cleanup"
 require_relative "nokodown/markdown/image_cleanup"
+require_relative "nokodown/markdown/link_addresses"
 require_relative "nokodown/result"
 require_relative "nokodown/extractor"
 
@@ -51,7 +52,8 @@ module Nokodown
   #   title:        prepend the page title as an H1 when the content has none;
   #                 a page with no content gives empty Markdown, not the title
   #   images:       include images
-  #   links:        keep links; false renders link text only
+  #   links:        keep links, in the main content a repeat of a link's
+  #                 text and address as text; false renders link text only
   #   max_length:   nil (default) or the most characters of Markdown to return;
   #                 the result is the start of what nil gives, cut there
   def self.extract(html, **options)

@@ -96,7 +96,8 @@ RSpec.describe Nokodown::CardFurniture do
       markdown = listing(card("Parsing HTML without a browser", heading: nil), card("Shipping a gem on three Ruby versions", after: ""))
 
       markdown.should include("[Parsing HTML without a browser](https://dev.to/wren/parsing-html-without-a-browser)\n\n[Wren]")
-      markdown.should include("[Shipping a gem on three Ruby versions](https://dev.to/wren/shipping-a-gem-on-three-ruby-versions)\n\n[Wren]")
+      shipping = "[Shipping a gem on three Ruby versions](https://dev.to/wren/shipping-a-gem-on-three-ruby-versions)"
+      markdown.should include("#{shipping}\n\nWren Dec 3")
     end
 
     it "keeps the overlay after a card's images, which would join the next card's" do
