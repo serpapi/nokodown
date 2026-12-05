@@ -184,6 +184,70 @@ RSpec.describe Nokodown do
       markdown.should include("- [Diving](https://example.com/topics/diving)")
     end
 
+    it "keeps the linked title of every post on a listing" do
+      titles = ["Spring planting for small gardens", "Pruning roses without losing blooms", "Composting in a city kitchen"]
+      posts = titles.each_with_index.map do |title, index|
+        "<div class='post-item'><div class='post-header'><h2><a href='/posts/#{index}'>#{title}</a></h2>" \
+          "<div class='post-date'>12 May 2026</div></div>" \
+          "<p>#{'Our gardeners explain the method step by step, with photos of each stage and the tools they use. ' * 2}</p></div>"
+      end
+
+      markdown = extract("<main><h1>Blog</h1><div class='posts'>#{posts.join}</div></main>")
+
+      titles.each_with_index { |title, index| markdown.should include("## [#{title}](https://example.com/posts/#{index})") }
+    end
+
+    it "keeps an index's title when its posts' titles are H1s" do
+      posts = Array.new(3) do |index|
+        "<article><div class='entry-title-wrapper'><h1><a href='/posts/#{index}'>Story #{index}</a></h1><div>12 May</div></div>" \
+          "<p>#{'Our gardeners explain the method step by step, with photos. ' * 3}</p></article>"
+      end
+
+      markdown = Nokodown.to_markdown("<title>Industry News</title><main>#{posts.join}</main>", url: "https://example.com/news")
+
+      markdown.should start_with("# Industry News\n\n## [Story 0](https://example.com/posts/0)")
+    end
+
+    it "leaves a map's previews of the entries listed below it to cleaning" do
+      names = %w[Cedar Maple Willow]
+      previews = names.each_with_index.map do |name, index|
+        "<article class='teaser'><h3><a href='/#{name}'>#{name}</a></h3><ul class='meta'><li>Korean</li><li>$$</li></ul>" \
+          "<p><a href='#venue-#{index}'>View in list</a></p></article>"
+      end
+      entries = names.each_with_index.map do |name, index|
+        "<article class='venue' id='venue-#{index}'><h3><a href='/#{name}'>#{name}</a></h3><p><a href='#map'>map</a></p>" \
+          "<p>#{name} serves a changing menu of local dishes, with a chef who combines seasonal produce and traditions from the neighborhood.</p></article>"
+      end
+
+      markdown = extract("<main><h1>Restaurant guide</h1><div id='map'><div class='cards'>#{previews.join}</div></div>#{entries.join}</main>")
+
+      markdown.should include("### [Cedar](https://example.com/Cedar)")
+      markdown.should_not include("View in list")
+    end
+
+    it "still cleans what sits around a listing's posts" do
+      posts = Array.new(3) do |index|
+        "<div class='post-item'><h2><a href='/posts/#{index}'>Post #{index}</a></h2>" \
+          "<p>#{'Our gardeners explain the method step by step, with photos of each stage and the tools they use. ' * 2}</p></div>"
+      end
+      promo = "<div class='promo-box'><p>Join the club for weekly tips</p><a href='/join'>Join</a></div>"
+
+      extract("<main><h1>Blog</h1><div class='posts'>#{posts.join}</div>#{promo}</main>").should_not include("weekly tips")
+    end
+
+    it "keeps the photos of a listing's posts once their titles are kept" do
+      posts = Array.new(3) do |index|
+        "<article class='card'><div class='art'><h2><a href='/posts/#{index}'>Story #{index}</a></h2><p>by Phil Ryan</p></div>" \
+          "<p>#{'Our gardeners explain the method step by step, with photos. ' * 3}</p>" \
+          "<a href='/posts/#{index}'><img src='/photo#{index}.jpg' alt=''></a></article>"
+      end
+
+      markdown = extract("<meta property='og:type' content='article'><main><h1>Blog</h1>#{posts.join}</main>")
+
+      markdown.should include("## [Story 0](https://example.com/posts/0)")
+      markdown.should include("[![](https://example.com/photo0.jpg)](https://example.com/posts/0)")
+    end
+
     it "drops the few menu links left in a content area that holds almost nothing else" do
       html = '<main><a href="#content">Skip to content</a><div><a href="/shop">Shop all products</a> ' \
              '<a href="/help">Help and contact</a> <a href="/account">Your account</a></div><p>Sold out.</p></main>'
@@ -433,6 +497,23 @@ RSpec.describe Nokodown do
       convert('<p>Open daily.</p><div class="w-condition-invisible"><p>Closed for the holidays.</p></div>').should == "Open daily."
     end
 
+    it "drops the messages Webflow shows only once a form is sent" do
+      form = '<div class="w-form"><form><input name="email"></form><div class="w-form-done"><div>Thank you! Check your inbox.</div></div>' \
+             '<div class="w-form-fail"><div>There was an issue with the form.</div></div></div>'
+
+      convert("<p>Open daily.</p>#{form}").should == "Open daily."
+    end
+
+    it "keeps the message of a sent Webflow form, which Webflow shows with an inline display" do
+      form = '<div class="w-form"><form style="display: none"><input name="email"></form>' \
+             '<div class="w-form-done" style="display: block"><div>Thank you! Check your inbox.</div></div>' \
+             '<div class="w-form-fail" style="display: none"><div>There was an issue with the form.</div></div></div>'
+      html = "<main><h1>Contact</h1>#{form}</main>"
+
+      convert(html).should == "# Contact\n\nThank you! Check your inbox."
+      Nokodown.to_markdown(html, title: false).should == "# Contact\n\nThank you! Check your inbox."
+    end
+
     it "drops a large hidden block beside the visible title, but not an anti-flicker wrapper around the page" do
       article = "<h1>Trail stoves</h1><p>#{'A trail stove boils a litre in three minutes. ' * 14}</p>"
       copy = "<pre hidden>#{'# Trail stoves raw markdown copy of the article. ' * 8}</pre>"
@@ -499,6 +580,107 @@ RSpec.describe Nokodown do
       markdown = story('<h2 id="h-media-coverage-of-tidal-lagoons">Media coverage of tidal lagoons</h2><p>Newspapers mostly covered the cost.</p>')
 
       markdown.should include("## Media coverage of tidal lagoons")
+    end
+
+    it "decides whether to keep it before it protects a listing's items" do
+      papers = ["Lagoon walls under storm surge", "Sediment behind barrages", "Fish passage through turbines", "Grid timing of output",
+                "Costs of the La Rance overhaul", "Pumping at high tide", "Bird life on lagoon walls", "Tidal range and siting"]
+      items = papers.each_with_index.map do |title, index|
+        "<div class='entry'><h3><a href='/papers/#{index}'>#{title}</a></h3><p>#{'A study of the wall and the water behind it. ' * 8}</p>" \
+          "<ul class='meta'><li><a href='/authors/a#{index}'>Ana Lima Ferreira</a></li><li><a href='/authors/b#{index}'>Rui Costa Monteiro</a></li></ul></div>"
+      end
+      steps = []
+      Nokodown::Pruner.any_instance.stub(:call).and_wrap_original { |original| steps << :clean && original.call }
+      Nokodown::Pruner.any_instance.stub(:keep).and_wrap_original do |original, *keys|
+        steps << :keep && original.call(*keys)
+      end
+
+      story("<h2>Papers</h2><div class='list'>#{items.join}</div>")
+
+      steps.should == %i[clean keep]
+    end
+
+    it "drops the permalink and author line a Hugo theme hides from a listing's kept items" do
+      items = Array.new(8) do |index|
+        "<div class='entry'><h3><a href='/papers/#{index}'>Paper #{index}</a></h3><p>#{'A study of the wall and the water behind it. ' * 8}</p>" \
+          "<ul class='meta'><li><a href='/authors/a#{index}'>Ana Lima Ferreira</a></li><li><a href='/authors/b#{index}'>Rui Costa Monteiro</a></li>" \
+          "<li><a class='post-hidden-url u-url' href='/papers/#{index}'>https://example.com/papers/#{index}</a></li></ul></div>"
+      end
+
+      markdown = story("<h2>Papers</h2><div class='list'>#{items.join}</div>")
+
+      markdown.should include("Ana Lima Ferreira")
+      markdown.should_not include("https://example.com/papers/")
+    end
+
+    it "keeps a section heading over a listing whose titles it kept" do
+      posts = %w[Survey Tides Breakwater].each_with_index.map do |title, index|
+        "<article><div class='wp-block-group'><div class='wp-block-group'><h2><a href='/#{index}'>#{title}</a></h2></div></div>" \
+          "<p>#{'Surveyors marked the new shoal with a yellow buoy at the entrance. ' * 2}</p></article>"
+      end
+
+      markdown = Nokodown.to_markdown("<title>Harbour</title><main><h1>Harbour</h1><h2>Most viewed</h2>#{posts.join}</main>", title: false)
+
+      markdown.should include("## Most viewed\n\n## [Survey](/0)")
+    end
+
+    it "keeps a section heading over a heading that opens a kept listing" do
+      posts = %w[Pier Ferry Tide].each_with_index.map do |title, index|
+        "<article><h2><a href='/a#{index}'>#{title}</a></h2><p>May #{index + 1}</p></article>"
+      end
+      dispatches = %w[One Two Three].each_with_index.map do |title, index|
+        "<article><h2><a href='/b#{index}'>#{title}</a></h2><p>#{'Ferries use the east pier today. ' * 3}</p></article>"
+      end
+
+      html = "<main><h2>Most viewed</h2><div><h2>This week</h2>#{posts.join}</div><p>Updated daily.</p>#{dispatches.join}</main>"
+
+      Nokodown.to_markdown(html, title: false).should start_with("## Most viewed\n\n## This week")
+    end
+
+    it "does not clean a listing again for a button cleaning took from each item" do
+      posts = Array.new(4) do |index|
+        "<li class='wp-block-post'><h2><a href='/p/#{index}'>Post #{index}</a></h2><p>#{'Ferries ran again on Monday. ' * 3}</p>" \
+          "<div class='wp-block-buttons'><div class='wp-block-button'><a class='wp-block-button__link' href='/book'>Reserve a berth</a></div></div></li>"
+      end
+      Nokodown::Pruner.any_instance.should_not_receive(:keep)
+
+      Nokodown.to_markdown("<title>Blog</title><main><h1>Blog</h1><ul class='posts'>#{posts.join}</ul></main>", title: false)
+    end
+
+    it "keeps a listing's items whole when a line in each reads as boilerplate" do
+      cards = Array.new(12) do |index|
+        "<li class='card'><div class='art'><h2><a href='/posts/#{index}'>Harbour story #{index}</a></h2>" \
+          "<p><a href='/licence'>All rights reserved</a></p></div><p>Ferries ran again on Monday #{index} after the storm.</p></li>"
+      end
+
+      markdown = Nokodown.to_markdown("<title>Blog</title><main><h1>Blog</h1><ul class='cards'>#{cards.join}</ul></main>", title: false)
+
+      markdown.should include("Ferries ran again on Monday 11 after the storm.")
+    end
+
+    it "does not clean a listing again when cleaning left it whole" do
+      items = Array.new(8) do |index|
+        "<div class='entry'><h3><a href='/papers/#{index}'>Paper #{index}</a></h3><p>#{'A study of the wall and the water behind it. ' * 8}</p></div>"
+      end
+      Nokodown::Pruner.any_instance.should_not_receive(:keep)
+
+      markdown = story("<h2>Papers</h2><div class='list'>#{items.join}</div><ul class='tags'><li><a href='/t/walls'>Walls</a></li><li><a href='/t/tides'>Tides</a></li></ul>")
+
+      markdown.should include("### [Paper 7](/papers/7)")
+      markdown.should_not include("Walls")
+    end
+
+    it "does not clean a listing again for an author line cleaning took from each item" do
+      items = Array.new(8) do |index|
+        "<div class='entry'><h3><a href='/papers/#{index}'>Paper #{index}</a></h3><p>#{'A study of the wall and the water behind it. ' * 8}</p>" \
+          "<ul class='meta'><li><a href='/authors/a#{index}'>Ana Lima</a></li><li><a href='/authors/b#{index}'>Rui Costa</a></li></ul></div>"
+      end
+      Nokodown::Pruner.any_instance.should_not_receive(:keep)
+
+      markdown = story("<h2>Papers</h2><div class='list'>#{items.join}</div>")
+
+      markdown.should include("### [Paper 7](/papers/7)")
+      markdown.should_not include("Ana Lima")
     end
 
     describe "a heading anchor on an element the parser repeats" do

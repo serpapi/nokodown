@@ -13,6 +13,10 @@ module Nokodown
       DATE = /\A(?:\d+(?:#{MONTHS})\d*|(?:#{MONTHS})\d+)\z/.freeze
       CONTENT_SIZE = 300
       LABEL_SHARE = 0.3
+      # Past this much label text for one page, an alt is looked for only
+      # among labels it holds, and an image whose alt sits inside one is kept.
+      MAX_JOINED = 4096
+      Names = Struct.new(:by_length, :joined)
 
       # Where a link destination points, ignoring the fragment and a trailing
       # slash. ImageCleanup reads the links left in the Markdown this way.
@@ -20,11 +24,13 @@ module Nokodown
         destination.sub(/#.*\z/m, "").chomp("/")
       end
 
-      def initialize(nodes, mode, urls)
+      def initialize(nodes, mode, urls, shown: Set.new)
         @nodes = nodes
         @mode = mode
         @urls = urls
+        @shown = shown
         @text_free = {}
+        @names = {}
       end
 
       # Dom keys of the images to drop. A thumbnail maps to the page whose
@@ -34,10 +40,10 @@ module Nokodown
         labels = link_labels(links)
         redundant = {}
         links.each do |anchor, page|
-          thumbnails(anchor, labels[page]).each { |img| redundant[Dom.key(img)] = page }
+          thumbnails(anchor, page, labels[page]).each { |img| redundant[Dom.key(img)] = page }
         end
         elements("img").each { |img| redundant[Dom.key(img)] = nil if decorative?(img) }
-        redundant.reject { |key, _| key.nil? }
+        redundant.reject { |key, _| key.nil? || @shown.include?(key) }
       end
 
       private
@@ -61,23 +67,35 @@ module Nokodown
       # A link with its own text, or another link to the same page with text,
       # names the destination already. A link to an image file is a zoom, not
       # a card. Most links hold only text, and have no image to search for.
-      def thumbnails(anchor, labels)
+      def thumbnails(anchor, page, labels)
         return [] if labels.nil? || image_link?(anchor)
         return [] if anchor.first_element_child.nil?
         return [] if @mode != :page && Dom.ancestors_named(anchor, "figure").any?
 
-        anchor.css("img").select { |img| adds_nothing?(Dom.squish(img["alt"].to_s), labels) }
+        anchor.css("img").select do |img|
+          !@shown.include?(Dom.key(img)) && adds_nothing?(Dom.squish(img["alt"].to_s), names(page, labels))
+        end
       end
 
       # An image without alt text adds nothing to any label. One with an alt
       # needs a label in words, since a price or a date does not say what the
       # page is; page mode then drops it, article mode only if the alt
       # repeats the label.
-      def adds_nothing?(alt, labels)
+      def adds_nothing?(alt, names)
         return true if alt.empty?
 
-        names = labels.select { |label| label.match?(/\p{L}/) && !label.match?(DATE) }
-        !names.empty? && (@mode == :page || repeats?(alt, names))
+        !names.by_length.empty? && (@mode == :page || repeats?(alt, names))
+      end
+
+      # The labels in words, once per page: by length, so an alt is compared
+      # only with labels it could hold, and joined, so one search tells
+      # whether one holds the alt.
+      def names(page, labels)
+        @names[page] ||= begin
+          names = labels.select { |label| label.match?(/\p{L}/) && !label.match?(DATE) }.uniq
+          joined = names.join(" ")
+          Names.new(names.group_by(&:length).transform_values(&:to_set), joined.length > MAX_JOINED ? "" : joined)
+        end
       end
 
       # An alt of a word or two ("Photo", "Boot") adds nothing either.
@@ -85,7 +103,22 @@ module Nokodown
         return true if alt.split.size <= 2
 
         alt = squash(alt)
-        names.any? { |name| name.include?(alt) || (alt.include?(name) && name.length >= alt.length * LABEL_SHARE) }
+        lengths = (alt.length * LABEL_SHARE).ceil..alt.length
+        lengths = names.by_length.keys.select { |length| lengths.cover?(length) } if names.by_length.size < lengths.size
+        return true if lengths.any? { |length| held?(alt, length, names.by_length[length]) }
+
+        names.joined.include?(alt)
+      end
+
+      # Whether alt holds one of the labels of that length: looked up by
+      # each place in alt when there are more labels than places.
+      def held?(alt, length, labels)
+        return false if labels.nil?
+
+        places = alt.length - length + 1
+        return labels.any? { |label| alt.include?(label) } if labels.size <= places
+
+        (0...places).any? { |start| labels.include?(alt[start, length]) }
       end
 
       # The page a link opens, written as the Markdown link would be.

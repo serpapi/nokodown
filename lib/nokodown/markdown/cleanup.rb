@@ -218,7 +218,7 @@ module Nokodown
         titles = title_list_indexes(blocks)
         kept = blocks.each_index.reject { |index| !titles.include?(index) && empty_section?(blocks, index) }
         kept.pop while kept.any? && blocks[kept.last].kind == :heading && !titles.include?(kept.last)
-        return blocks.values_at(*kept) if kept.any?
+        return kept.map { |index| blocks[index] } if kept.any?
 
         h1 = blocks.find { |block| block.kind == :heading && block.level == 1 }
         return [] if h1.nil?
@@ -235,7 +235,14 @@ module Nokodown
         return true if following.nil?
         return false unless following.kind == :heading && following.level <= block.level
 
-        heading_text(block).match?(Patterns::NOISE_HEADING)
+        heading_text(block).match?(Patterns::NOISE_HEADING) && (block.listed || !kept_items?(blocks, index))
+      end
+
+      # Whether a listing's kept item titles follow the heading, past any
+      # heading over them, before the section's own text.
+      def kept_items?(blocks, index)
+        following = blocks[(index + 1)..].find { |b| b.kind != :heading || b.listed }
+        !following.nil? && following.kind == :heading
       end
 
       # Same-level headings in a row, mostly links, are the titles of cards
@@ -245,7 +252,7 @@ module Nokodown
         runs = blocks.each_index.reject { |index| blocks[index].kind == :rule }.slice_when do |a, b|
           blocks[a].kind != :heading || blocks[b].kind != :heading || blocks[a].level != blocks[b].level
         end
-        indexes = runs.select { |run| title_list?(blocks.values_at(*run)) }.flatten
+        indexes = runs.select { |run| title_list?(run.map { |index| blocks[index] }) }.flatten
         indexes.reject { |index| heading_text(blocks[index]).match?(Patterns::NOISE_HEADING) }.to_set
       end
 

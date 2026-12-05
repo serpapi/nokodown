@@ -2,7 +2,8 @@
 
 module Nokodown
   module Markdown
-    Block = Struct.new(:kind, :text, :level)
+    # listed: a heading that titles an item of a listing.
+    Block = Struct.new(:kind, :text, :level, :listed)
 
     # Turns DOM nodes into Markdown blocks. Runs of inline content become
     # paragraphs; block elements are rendered by tag.
@@ -192,7 +193,7 @@ module Nokodown
         return [Block.new(:paragraph, text)] if text.length > 300
 
         level = node.name[1].to_i
-        [Block.new(:heading, "#{'#' * level} #{text}", level)]
+        [Block.new(:heading, "#{'#' * level} #{text}", level, node.key?(Listing::TITLE))]
       end
 
       def list(node)

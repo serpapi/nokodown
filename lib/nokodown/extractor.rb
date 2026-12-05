@@ -9,6 +9,9 @@ module Nokodown
     REMOVED_LINK_SHARE = 0.5
     TITLE_BLOCKS = 3
     MIN_BUDGET = 1000
+    # Links a Hugo theme hides with its stylesheet, which cleaning takes
+    # from a listing's items with the rest of their metadata.
+    THEME_HIDDEN = "a.post-hidden-url, a.post-hidden-author"
     # A paragraph that long makes the excerpt when the page gives none.
     EXCERPT_MIN = 80
 
@@ -20,6 +23,7 @@ module Nokodown
       @images = images
       @links = links
       @max_length = max_length
+      @unlisted = nil
       return if max_length.nil? || (max_length.is_a?(Integer) && !max_length.negative?)
 
       raise ArgumentError, "max_length must be nil or a non-negative Integer, not #{max_length.inspect}"
@@ -91,11 +95,17 @@ module Nokodown
       block.kind == :paragraph && Markdown::Text.plain(block.text).length >= EXCERPT_MIN
     end
 
-    # Converting the whole page keeps every visible image.
+    # Converting the whole page keeps every visible image. A listing's
+    # titles do not take away an image its cleaning without them showed.
     def redundant_images(nodes, mode, urls)
       return {} if mode == :full || !@images
 
-      Markdown::RedundantImages.new(nodes, mode, urls).call
+      return Markdown::RedundantImages.new(nodes, mode, urls).call unless @unlisted
+
+      dropped = Markdown::RedundantImages.new(@unlisted, mode, urls).call
+      shown = @unlisted.flat_map { |node| node.css("img").map { |img| Dom.key(img) } }
+      shown.reject! { |key| dropped.key?(key) }
+      Markdown::RedundantImages.new(nodes, mode, urls, shown: shown.to_set).call
     end
 
     def select_content(body, page_type, product_page)
@@ -113,7 +123,7 @@ module Nokodown
       attribution&.write(selection.nodes)
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
-        return [lead + cleaned_article(selection.nodes, page_type), :article]
+        return [lead + cleaned_article(selection.nodes, page_type, stats), :article]
       end
 
       Pruner.new(selection.nodes, :page).call
@@ -154,17 +164,64 @@ module Nokodown
     # (React apps, card grids) trips it, and a short intro would otherwise pass
     # for the article. When almost nothing is left at all, the content is
     # pruned like a page. Cleaning runs on a copy so it can be undone.
-    def cleaned_article(nodes, page_type)
+    #
+    # A listing's items are kept only once cleaning is known to stay: kept,
+    # they would count as text cleaning kept and hide that it removed most
+    # of the rest.
+    def cleaned_article(nodes, page_type, stats = nil)
       copies = nodes.map(&:dup)
       pruner = Pruner.new(copies, :article).call
       if almost_nothing_kept?(copies, nodes)
         Pruner.new(nodes, :page).call
         return nodes
       end
-      return copies if keep_conditional_cleaning?(pruner, page_type)
+      return listed_copies(nodes, copies, pruner, page_type, stats) if keep_conditional_cleaning?(pruner, page_type)
 
       Pruner.new(nodes, :article, conditional: false).call
       nodes
+    end
+
+    # Conditional cleaning judges a listing's items one by one, and drops
+    # those whose titles and prices make them linky. A thread's posts have
+    # rules of their own. The items' titles are not the page's headline.
+    # When cleaning took little or nothing from the items, its copies
+    # stand.
+    def listed_copies(nodes, copies, pruner, page_type, stats)
+      items = listed_items(nodes, pruner, page_type, stats)
+      return copies if items.empty?
+
+      @unlisted = copies.map(&:dup)
+      keys, holders = Listing.keys(items)
+      pruner.keep(keys, holders)
+      Listing.demote_titles(copies, Listing.titles(items))
+      remove_theme_hidden(copies, keys)
+      copies
+    end
+
+    # Only those the items got back: one cleaning kept, a page's stylesheet
+    # may show.
+    def remove_theme_hidden(copies, keys)
+      kept = @unlisted.flat_map { |root| root.css(THEME_HIDDEN).map { |link| Dom.key(link) } }.to_set
+      copies.each do |root|
+        root.css(THEME_HIDDEN).each do |link|
+          key = Dom.key(link)
+          next if !keys.include?(key) || kept.include?(key) || link["style"].to_s.match?(Preprocessor::SHOWN_STYLE)
+
+          link.remove
+        end
+      end
+    end
+
+    def listed_items(nodes, pruner, page_type, stats)
+      return [] if pruner.cleaned.empty? || ContentLocator::DISCUSSIONS.include?(page_type)
+      least = stats && nodes.sum { |root| stats.text_chars(root) } * Listing::LEAST_REMOVED
+      return [] if least && !pruner.removed_beyond?(least)
+
+      touched = ->(items) { Listing.touched?(items, pruner.cleaned, pruner.cleaned_under) }
+      items = Listing.items(nodes, stats, &touched)
+      return [] if items.empty? || !Listing.thinned?(items, pruner.cleaned, pruner.cleaned_under)
+
+      items
     end
 
     # When what conditional cleaning removed from a declared article is mostly
