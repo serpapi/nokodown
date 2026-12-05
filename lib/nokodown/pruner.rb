@@ -31,20 +31,59 @@ module Nokodown
     # Inside these a button is a title, a term or a footnote marker.
     LABEL_HOLDERS = %w[h1 h2 h3 h4 h5 h6 dt th sup label summary].freeze
     MIN_INDEX_LENGTH = 80
+    RESTORED = "data-nokodown-restored"
     DOWNLOAD = /\.(?:pdf|zip|docx?|xlsx?|pptx?|csv|epub|mp3|mp4|dmg|exe|msi|apk|tar|gz)\z/i.freeze
 
-    def initialize(nodes, mode, conditional: true)
+    def initialize(nodes, mode, conditional: true, keep: Set.new)
       @nodes = nodes
       @mode = mode
       @conditional = conditional
+      @keep = keep
       @conditional_seen = 0
       @conditional_kept = 0
       @conditional_removed_links = 0
+      @cleaned = Set.new
+      @cleaned_under = Set.new
+      @cleaned_texts = []
+      @undo = []
+      @recording = false
+      @holders = Set.new
+      @restored = false
+      @verdicts = {}
+      @cleanings = []
     end
+
+    # Keys of the containers conditional cleaning removed, and of those
+    # and every element above them.
+    attr_reader :cleaned, :cleaned_under
 
     def call
       @nodes.each do |root|
         @mode == :article ? prune_article(root) : remove_link_clusters(root)
+        remove_boilerplate_text(root)
+        remove_calls_to_action(root)
+      end
+      self
+    end
+
+    # Puts back what cleaning and the steps after it removed, cleans again
+    # leaving the containers with keys alone, and runs the steps after it.
+    # The verdicts cleaning gave stand outside tables, as nothing kept
+    # changes them. Nothing the first cleaning left is removed, nor are the
+    # items and the elements around them (holders).
+    def keep(keys, holders)
+      @recording = false
+      @keep = keys
+      @holders = holders
+      @restored = true
+      @undo.each { |node, _, _| node[RESTORED] = "" }
+      @undo.reverse_each do |node, parent, following|
+        following ? following.add_previous_sibling(node) : parent.add_child(node)
+      end
+      @undo = []
+      @cleanings.each do |root, content_length, paragraph_keys|
+        remove_suspicious_containers(root, content_length, paragraph_keys)
+        remove_negative_headings(root)
         remove_boilerplate_text(root)
         remove_calls_to_action(root)
       end
@@ -56,6 +95,14 @@ module Nokodown
       @conditional_seen.zero? ? 1.0 : @conditional_kept.fdiv(@conditional_seen)
     end
 
+    # Whether conditional cleaning removed at least length of text, not
+    # counting lines the steps after it would take anyway.
+    def removed_beyond?(length)
+      @cleaned_texts.any? do |node, text|
+        (length -= text.length) <= 0 unless Pruner.taken_again?(text, node)
+      end
+    end
+
     # Share of the text conditional cleaning removed that was link text.
     def removed_link_share
       removed = @conditional_seen - @conditional_kept
@@ -65,6 +112,7 @@ module Nokodown
     private
 
     def prune_article(root)
+      @recording = false
       content_length = Dom.text(root).length
       remove_secondary(root, content_length)
       remove_bylines(root)
@@ -72,6 +120,10 @@ module Nokodown
       remove_related_links(root)
       remove_stray_lines(root)
       clean_conditionally(root, content_length)
+      remove_negative_headings(root)
+    end
+
+    def remove_negative_headings(root)
       root.css("h1, h2").each { |heading| remove(heading) if Scorer.cleaning_weight(heading).negative? }
     end
 
@@ -164,23 +216,50 @@ module Nokodown
 
       text_before = Dom.text(root).length
       links_before = link_text_length(root)
-      remove_suspicious_containers(root, content_length)
+      paragraph_keys = Dom.paragraph_keys(root)
+      @cleanings << [root, content_length, paragraph_keys]
+      @recording = true
+      remove_suspicious_containers(root, content_length, paragraph_keys)
       @conditional_seen += text_before
       @conditional_kept += Dom.text(root).length
       @conditional_removed_links += links_before - link_text_length(root)
     end
 
     # Innermost containers first, so an outer one is judged on what is left.
-    def remove_suspicious_containers(root, content_length)
-      paragraph_keys = Dom.paragraph_keys(root)
+    def remove_suspicious_containers(root, content_length, paragraph_keys)
       memo = { root: root }
       ["form, fieldset", "table", "ul", "div"].each do |selector|
         root.css(selector).to_a.reverse_each do |node|
-          next if paragraph_keys.include?(Dom.key(node)) || !ContainerCheck.new(node, content_length, paragraph_keys, memo).remove?
+          key = Dom.key(node)
+          next if paragraph_keys.include?(key) || @keep.include?(key)
+          check = nil
+          next unless verdict(node, key) do
+            (check = ContainerCheck.new(node, content_length, paragraph_keys, memo)).remove?
+          end
 
           ContainerCheck.forget(memo, node)
+          note_cleaned(node, key, check)
           remove(node)
         end
+      end
+    end
+
+    # A table's verdict can change with what is kept in it, so on a second
+    # cleaning what lies in one is judged again.
+    def verdict(node, key)
+      return yield if key.nil? || (!@keep.empty? && Dom.ancestors_named(node, "table").any?)
+
+      @verdicts.fetch(key) { @verdicts[key] = yield }
+    end
+
+    def note_cleaned(node, key, check)
+      @cleaned << key if key
+      @cleaned_texts << [node, check.text] if check
+      while node&.element?
+        key = Dom.key(node)
+        break if key && !@cleaned_under.add?(key)
+
+        node = node.parent
       end
     end
 
@@ -262,12 +341,27 @@ module Nokodown
         next if Dom.squishes_longer?(content, 200)
 
         text = Dom.squish(content)
-        next if text.empty? || text.length > 200
-
-        boilerplate = text.length <= 80 && text.match?(Patterns::BOILERPLATE_TEXT)
-        copyright = Patterns.copyright?(text) && node.at_css("img").nil?
-        remove(node) if boilerplate || copyright
+        remove(node) if Pruner.boilerplate?(text, node)
       end
+    end
+
+    # A line remove_boilerplate_text takes: an ad label, a share or a
+    # "read more" button, a copyright notice.
+    def self.boilerplate?(text, node)
+      return false if text.empty? || text.length > 200
+      return true if text.length <= 80 && text.match?(Patterns::BOILERPLATE_TEXT)
+
+      Patterns.copyright?(text) && node.at_css("img").nil?
+    end
+
+    # A line the steps after cleaning take anyway, so cleaning does not
+    # thin a listing by taking it: boilerplate, or a lone button.
+    def self.taken_again?(text, node)
+      return true if boilerplate?(text, node)
+      return false if text.empty? || text.length > 40 || text.split.size > 6 || text.match?(/\d/)
+
+      controls = [node, *node.xpath(CALL_TO_ACTION_HOLDERS)]
+      controls.any? { |control| styled_button?(control) && Dom.text(control) == text }
     end
 
     # Links and boxes styled as buttons ("Add to cart", "Book a demo") are
@@ -346,6 +440,10 @@ module Nokodown
     end
 
     def button?(node)
+      Pruner.styled_button?(node)
+    end
+
+    def self.styled_button?(node)
       return true if node["role"] == "button"
       return false unless node["class"]&.match?(BUTTON_WORD) || node["id"]&.match?(BUTTON_WORD)
 
@@ -408,9 +506,27 @@ module Nokodown
       Dom.text(child).length
     end
 
+    # Whether the node is or lies in one that was put back. Copies of a
+    # misnested element share a key, so the node itself is marked.
+    def restored?(node)
+      return true unless @restored
+
+      while node&.element?
+        return true if node.key?(RESTORED)
+
+        node = node.parent
+      end
+      false
+    end
+
     # Every rule removes through here: nothing inside code is furniture.
+    # From cleaning on, where a removed node was is noted so it can be put
+    # back.
     def remove(node)
-      node.remove unless Dom.in_code?(node)
+      return if Dom.in_code?(node) || @holders.include?(Dom.key(node)) || !restored?(node)
+
+      @undo << [node, node.parent, node.next_sibling] if @recording && node.parent
+      node.remove
     end
   end
 end

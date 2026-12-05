@@ -166,7 +166,10 @@ region, or most of the page's text, is never removed because of its class name.
    buttons ("Add to cart", "Book a demo") are removed, except for disclosure
    toggles, buttons inside a sentence and titles or labels styled as buttons.
    If article cleaning removes almost everything, it is undone and light
-   cleaning is used instead.
+   cleaning is used instead. When conditional cleaning stays, it leaves
+   alone the items of a listing of posts or products (three or more alike
+   blocks, each with a heading that links to its own page, holding most of
+   the text), since it would judge each item on its own.
 7. **Markdown**: headings, emphasis, links, images, nested and ordered lists,
    task lists, block quotes, fenced code with the language from the
    highlighter's classes, GFM tables (rowspans and colspans filled in) for data

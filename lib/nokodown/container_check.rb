@@ -15,6 +15,8 @@ module Nokodown
     PLAYERS = "video, audio"
     EMBEDS = "object, embed, iframe"
 
+    attr_reader :text
+
     def initialize(node, content_length, paragraph_keys, memo = {})
       @node = node
       @text = Dom.text(node)
