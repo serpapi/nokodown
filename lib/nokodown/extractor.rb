@@ -44,6 +44,7 @@ module Nokodown
       Preprocessor.new(body, full: !@main_content).call
       nodes, mode = select_content(body, metadata[:page_type], product_page)
       ProtectedEmails.reveal(nodes)
+      CardFurniture.remove(nodes) unless mode == :full
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
     end
