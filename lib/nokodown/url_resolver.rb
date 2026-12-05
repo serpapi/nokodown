@@ -12,6 +12,9 @@ module Nokodown
     URI_PARSER = defined?(URI::RFC2396_PARSER) ? URI::RFC2396_PARSER : URI::DEFAULT_PARSER
     TRACKING_PARAM = /\A(?:utm_[a-z_]+|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|yclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok|__s|
                        _gl|_ga|srsltid|trk|icid|cmpid|hsCtaTracking|ref_|pd_rd_[a-z]+|pf_rd_[a-z]+)\z/ix.freeze
+    TRACKING_KEY = TRACKING_PARAM.source.delete_prefix('\A').delete_suffix('\z')
+    TRACKING_PAIR = Regexp.new("[?&]#{TRACKING_KEY}(?=[=&]|\\z)", TRACKING_PARAM.options).freeze
+    PAGE_START = %r{\A\s*(?=\S)(?:(?:\.\.?/)*\.{0,2}|/)(?:\?|\s*\z)}.freeze
     # Amazon session, search-rank and affiliate parameters; on other sites
     # these names can matter (Microsoft fwlinks need linkid).
     AMAZON_PARAM = /\A(?:ref|qid|sr|th|smid|psc|crid|dib|dib_tag|spLa|sprefix|linkCode|linkId|ascsubtag|camp|creative)\z/.freeze
@@ -95,7 +98,8 @@ module Nokodown
     end
 
     def initialize(url, base_href = nil)
-      @base = parse(url)
+      @url = parse(url)
+      @base = @url
       href = UrlResolver.normalize(base_href)
       base = join(@base, href) unless href.empty? || UrlResolver.script?(href)
       @base = base if base && !UrlResolver.script?(base.to_s)
@@ -104,6 +108,7 @@ module Nokodown
       @links = {}
       @images = {}
       @same_page = {}
+      @current_page = {}
     end
 
     def resolve(href)
@@ -118,7 +123,64 @@ module Nokodown
       @same_page.fetch(url) { @same_page[url.dup.freeze] = page_anchor?(url) }
     end
 
+    # Whether a link leads back to this very page, as a menu's entry for the
+    # page being read does. A link to a part of the page is not one. Most
+    # links show without being parsed that their last path segment differs.
+    def current_page?(href)
+      return false unless page_here && !href.include?("#") && (href.match?(@page_hint) || href.match?(PAGE_START))
+
+      href = encode(UrlResolver.normalize(href)) if href.match?(UNSAFE)
+      return false unless href.match?(@page_candidate) && (href.match?(@page_query) || href.match?(TRACKING_PAIR))
+
+      @current_page.fetch(href) do
+        uri = join(@base, href)
+        @current_page[href.dup.freeze] = web?(uri) && address(strip_tracking(uri)) == address(@here)
+      end
+    end
+
     private
+
+    # Links are compared as written, but for tracking: cleaning can drop
+    # what tells two pages apart, as Amazon's formats. An app may route by
+    # the fragment ("#/lesson", "#TiddlerLinks") and show another page there.
+    def page_here
+      return @here if defined?(@here)
+
+      @here = (strip_tracking(@url) if web?(@url) && !@url.fragment)
+      return unless @here
+
+      path = page_path(@here)
+      segment = path[%r{[^/]*/?\z}]
+      root = path == "/"
+      own = "(?:[a-z][a-z0-9+.\\-]*:)?//(?:[^/?]*@)?#{Regexp.escape(@here.host)}(?::\\d*)?"
+      # A relative link names the page's last folders, if any, before it.
+      folders = path.split("/")[1...-1].to_a.last(16)
+      folders = folders.reduce("") { |inner, folder| "(?:#{inner}#{Regexp.escape(folder)}/)?" }
+      relative = "(?:\\.\\.?/)*(?:\\.{0,2}#{"|#{folders}#{Regexp.escape(segment)}" unless root})"
+      @page_candidate = %r{\A(?:(?:#{own})?#{Regexp.escape(path)}|#{own}/?|#{relative})(?:\?|\z)}i
+      @page_hint = root ? %r{//(?:[^/?]*@)?#{Regexp.escape(@here.host)}(?::\d*)?/?(?=\?|\s*\z)}i : page_hint(segment)
+      @page_query = @here.query.to_s.empty? ? /\A[^?]*\??\z/ : /\?#{Regexp.escape(@here.query)}\z/i
+      @here
+    end
+
+    # A link ends with the page's whole last segment, written with its
+    # escapes or with the text they stand for.
+    def page_hint(segment)
+      text = segment.b.gsub(/%(\h\h)/) { Regexp.last_match(1).hex.chr }.force_encoding(Encoding::UTF_8)
+      text = nil if text == segment || !text.valid_encoding?
+      %r{(?<![^/\s])(?:#{[segment, *text].map { |name| Regexp.escape(name) }.join("|")})(?=\?|\s*\z)}i
+    end
+
+    # The case of the host and of escapes does not tell two pages apart, but
+    # a scheme, a "www." or a trailing slash can: a redirect links there.
+    def address(uri)
+      port = ":#{uri.port}" unless uri.port == uri.default_port
+      "#{uri.scheme}://#{uri.host.downcase}#{port}#{page_path(uri)}?#{uri.query}".gsub(/%\h\h/, &:upcase)
+    end
+
+    def page_path(uri)
+      uri.path.to_s.empty? ? "/" : uri.path
+    end
 
     def link(href)
       href = UrlResolver.normalize(href)

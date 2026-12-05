@@ -47,14 +47,15 @@ module Nokodown
       WORD_START = /\A[\p{L}\p{N}]/.freeze
       WORD_END = /[\p{L}\p{N}]\z/.freeze
 
-      # Absolute URL worth linking to, or nil for in-page anchors, scripts and
-      # phone numbers.
-      def self.link_url(href, urls)
+      # Absolute URL worth linking to, or nil for in-page anchors, links to
+      # the page itself, scripts and phone numbers. A player may play the
+      # page itself.
+      def self.link_url(href, urls, player: false)
         href = UrlResolver.normalize(href)
         return if href.empty? || href.start_with?("#") || href.match?(UNSAFE_SCHEME)
 
         url = urls.resolve(href)
-        url unless url.nil? || urls.same_page?(url)
+        url unless url.nil? || urls.same_page?(url) || (!player && urls.current_page?(href))
       end
 
       # redundant_images: RedundantImages#call.
@@ -94,8 +95,8 @@ module Nokodown
         @in_heading = outer
       end
 
-      def link_url(href)
-        Inline.link_url(href, @urls)
+      def link_url(href, player: false)
+        Inline.link_url(href, @urls, player: player)
       end
 
       private
@@ -306,7 +307,7 @@ module Nokodown
       # Players link to the file they play, labelled with their title, which
       # is escaped like any text.
       def media(node)
-        url = link_url(node["src"].to_s)
+        url = link_url(node["src"].to_s, player: true)
         return "" if url.nil? || !@links || @in_link
 
         title = Dom.squish(node["title"].to_s)

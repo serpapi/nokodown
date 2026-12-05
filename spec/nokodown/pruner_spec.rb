@@ -64,6 +64,175 @@ RSpec.describe Nokodown::Pruner do
     end
   end
 
+  describe "page pruning" do
+    let(:urls) { Nokodown::UrlResolver.new("https://example.com/page") }
+
+    it "keeps a line of names that links to the page itself among names without links" do
+      authors = "<p>By <a href='/page'>Ana Ruiz</a>, Ben Ode, <a href='/people/cole'>Cy Cole</a>, Dee Fox and " \
+                "<a href='/people/lin'>Eve Lin</a></p>"
+      root = content(story * 2 + authors)
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("Ben Ode, Cy Cole, Dee Fox")
+    end
+
+    it "keeps links that a sentence names" do
+      plans = "<span><a href='/plans/standard'>Standard</a>, <a href='/plans/premium'>Premium</a> or " \
+              "<a href='/plans/gold'>Gold</a></span>"
+      root = content(story + "<div>Want a discount? Become a member by purchasing #{plans}!</div>")
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("purchasing Standard, Premium or Gold!")
+    end
+
+    it "keeps links that a sentence names when one of them leads to the page itself" do
+      allergens = "<em><a href='/page'>peanuts</a>, <a href='/milk'>milk</a>, <a href='/egg'>eggs</a></em>"
+      root = content(story + "<p>This product contains the following allergens: #{allergens}.</p>")
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("allergens: peanuts, milk, eggs.")
+    end
+
+    it "drops the whole box of links around a menu that links to the page itself" do
+      tags = "Tagged: <a href='/tags/tide'>Tide</a>, <a href='/page'>Energy</a>, <a href='/tags/sea'>Sea</a>"
+      meta = "<div><a href='/c/coast'>Coastal engineering</a> <a href='/c/power'>Renewable power</a> " \
+             "<span>#{tags}</span></div>"
+      root = content((story + meta) * 3)
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("The harbor bridge reopened")
+      ["Coastal engineering", "Tide", "Sea"].each { |noise| Nokodown::Dom.text(root).should_not include(noise) }
+    end
+
+    it "drops the tags of a post's meta line that link to the page itself" do
+      tags = "<span>Tagged <a href='/tags/arizona'>Arizona</a>, <a href='/tags/art'>art</a>, " \
+             "<a href='/page'>Jeep</a>, <a href='/tags/navajo'>Navajo</a></span>"
+      meta = "<footer><span>Posted in <a href='/c/days'>Days in My Life</a>, " \
+             "<a href='/c/travels'>Travels with Maria</a></span> | #{tags} | " \
+             "<a href='/post#comments'>6 Comments</a></footer>"
+      root = content("<article><h2>A rug from Arizona</h2>#{story}#{meta}</article>" * 3)
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("The harbor bridge reopened")
+      ["Jeep", "Navajo"].each { |noise| Nokodown::Dom.text(root).should_not include(noise) }
+    end
+
+    it "keeps a run of cards whose category lines link to the page itself" do
+      terms = "<span><a href='/page'>2024</a>, <a href='/c/budget'>Commission on planning, budget and finance</a>, " \
+              "<a href='/c/minutes'>Minutes</a></span>"
+      cards = (1..5).map do |number|
+        "<article><div><header><p>#{terms}</p><h2><a href='/minutes/#{number}'>Minutes #{number}</a></h2>" \
+          "<ul><li>07.01.2025</li><li><a href='/author/admin'>Admin</a></li></ul></header>" \
+          "<p><a href='/minutes/#{number}'>Continue reading</a></p></div></article>"
+      end
+      root = content("<h1>2024</h1>#{story}#{cards.join}")
+
+      described_class.new([root], :page, urls: urls).call
+
+      ["Minutes 1", "Minutes 5", "Admin"].each { |kept| Nokodown::Dom.text(root).should include(kept) }
+      Nokodown::Dom.text(root).should_not include("Commission on planning")
+    end
+
+    it "keeps a row of cards that each link around their blocks, one of them to the page itself" do
+      cards = { "/page" => ["26%", "This item exactly", "£675"], "/hss" => ["7%", "Player II HSS", "£699"],
+                "/mn" => ["5%", "Player II MN", "£695"] }.map do |href, (share, name, price)|
+        "<div><a href='#{href}'><div>#{share}</div><div>bought</div><div>#{name}</div><div>#{price}</div></a></div>"
+      end
+      root = content("#{story}<h2>Alternatives</h2><div>#{cards.join}</div>")
+
+      described_class.new([root], :page, urls: urls).call
+
+      ["This item exactly", "Player II HSS", "£695"].each { |kept| Nokodown::Dom.text(root).should include(kept) }
+    end
+
+    it "keeps type signatures that name the page itself" do
+      interfaces = "<dl><dt>All Implemented Interfaces:</dt><dd><a href='/io/Serializable'>Serializable</a>, " \
+                   "<a href='/lang/Comparable'>Comparable</a>&lt;<a href='/page'>UUID</a>&gt;</dd></dl>"
+      output = "<h4>type <a href='/ops/Add#Output'>Output</a> = <a href='/page'>Complex</a>&lt;" \
+               "<a href='/f32'>f32</a>&gt;</h4>"
+      root = content("#{story}#{interfaces}#{output}")
+
+      described_class.new([root], :page, urls: urls).call
+
+      ["Serializable, Comparable<UUID>", "Output = Complex<f32>"].each do |kept|
+        Nokodown::Dom.text(root).should include(kept)
+      end
+    end
+
+    it "keeps a task list and a paragraph of links that link to the page itself" do
+      tasks = %w[page two three].map do |slug|
+        "<li><input type='checkbox'> <a href='/#{slug}'>Confirm that release step #{slug} is complete</a></li>"
+      end
+      items = "<p><b>Includes 3 items:</b> <a href='/page'>Game</a>, <a href='/dlc1'>Expansion one</a>, " \
+              "<a href='/dlc2'>Expansion two</a></p>"
+      root = content("#{story}<ul>#{tasks.join}</ul>#{items}")
+
+      described_class.new([root], :page, urls: urls).call
+
+      ["release step two", "Expansion one"].each { |kept| Nokodown::Dom.text(root).should include(kept) }
+    end
+
+    it "keeps a sitemap's list of pages under its heading or paragraph when it lists the page itself" do
+      pages = { "/about" => "About", "/office" => "Commercial: Manhattan, NY – Executive Office",
+                "/page" => "Sitemap" }.map do |href, name|
+        "<li class='page_item'><a href='#{href}'>#{name}</a></li>"
+      end
+      ["<h2>Pages</h2>", "<p>Find every page of the site below.</p>"].each do |lead|
+        root = content("#{story}#{lead}<ul class='wsp-pages-list'>#{pages.join}</ul>")
+
+        described_class.new([root], :page, urls: urls).call
+
+        ["About", "Executive Office"].each { |kept| Nokodown::Dom.text(root).should include(kept) }
+      end
+    end
+
+    it "keeps a wiki's list of all its pages, the page itself among them" do
+      topics = (1..30).map { |number| "<li><a href='/topic#{number}'>WebTopic#{number}</a></li>" }
+      topics[20] = "<li><a href='/page'>WebTopicList</a></li>"
+      root = content("<ul>#{topics.join}</ul>#{story}")
+
+      described_class.new([root], :page, urls: urls).call
+
+      Nokodown::Dom.text(root).should include("WebTopic30")
+    end
+
+    it "counts the text of a sentence once for all the groups of links it names" do
+      group = "<span><a href='/one'>One</a>, <a href='/two'>Two</a>, <a href='/three'>Three</a></span>"
+      root = content("#{story}<p>Choose among these options: #{([group] * 2000).join(" ")}</p>")
+      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+
+      described_class.new([root], :page, urls: urls).call
+
+      (Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).should < 1
+      Nokodown::Dom.text(root).should include("Choose among these options: One, Two, Three")
+    end
+
+    it "judges a list once however many of its links lead to the page itself" do
+      entries = (1..500).map { |number| "<li><a href='/page'>Item #{number}</a> (#{number})</li>" }.join
+      root = content("#{story}<div><ul>#{entries}</ul></div>")
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+      described_class.new([root], :page, urls: urls).call
+
+      (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).should < 1
+    end
+
+    it "judges a table once however many of its rows link to the page itself" do
+      row = "<tr><td><a href='/page'>X</a></td><td><a href='/a'>A</a></td><td><a href='/b'>B</a></td></tr>"
+      root = content("#{story}<table>#{row * 500}</table>")
+      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+
+      described_class.new([root], :page, urls: urls).call
+
+      (Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).should < 1
+    end
+  end
+
   describe "secondary regions" do
     it "removes adjacent ones and those nested in kept elements" do
       root = content("#{story}<div class='comments'><p>First!</p></div><div class='tags'><a href='/t/bridges'>bridges</a></div>" \
