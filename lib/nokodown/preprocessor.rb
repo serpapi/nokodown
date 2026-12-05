@@ -111,6 +111,7 @@ module Nokodown
       restore_picture_sources
       @body.xpath(LINKS_XPATH).to_a.each { |link| restore_link_target(link) if UrlResolver.normalize(link["href"]).empty? }
       @body.css("video, audio").to_a.each { |media| keep_playable(media) }
+      CardFurniture.mark(@body) unless @full
       @body.css(JUNK_SELECTOR).to_a.each(&:remove)
       LeakedMarkup.clean(@body)
       @body.css(@full ? FULL_CONTROLS : CONTROLS).to_a.each(&:remove)
