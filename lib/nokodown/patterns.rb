@@ -215,12 +215,16 @@ module Nokodown
       ¶|§|\#|🔗)[\s.:!…»›→>]*\z
     /xi.freeze
 
-    COPYRIGHT_TEXT = /\A(?:copyright\s*)?(?:©|\(c\)|&copy;)|all\srights\sreserved/i.freeze
+    # "(c)" also numbers a clause ("(c) The Secretary may waive …"), so on
+    # its own it opens a notice only before a year.
+    COPYRIGHT_TEXT = /
+      \A(?:copyright\s*(?:©|\(c\)|&copy;)|©|&copy;|\(c\)(?=\s*(?:copyright\s*)?(?:19|20)\d\d))|all\srights\sreserved
+    /xi.freeze
 
     # COPYRIGHT_TEXT in two parts. In one pattern Onigmo retries the anchored
     # part at every position of a text that does not match; apart, it is
     # tried once.
-    COPYRIGHT_START = /\A(?:copyright\s*(?:©|\(c\)|&copy;)|©|\(c\)|&copy;)/i.freeze
+    COPYRIGHT_START = /\A(?:copyright\s*(?:©|\(c\)|&copy;)|©|&copy;|\(c\)(?=\s*(?:copyright\s*)?(?:19|20)\d\d))/i.freeze
     RIGHTS_RESERVED = /all\srights\sreserved/i.freeze
 
     def self.copyright?(text)

@@ -87,9 +87,19 @@ end
   it "answers copyright? as COPYRIGHT_TEXT does" do
     parts = ["copyright", "COPYRIGHT ", "Copyright\t", "©", "(c)", "(C)", "&copy;", "&COPY;", "all", "ALL ", " ", "rights",
              "Rights ", "reserved", "RESERVED", "2024 ", "x", "(", "c)", "&copy"]
-    texts = parts.product(parts, parts).map(&:join) + ["Site © 2024", "All rights reserved.", "(c) 2024", "Copyright © Acme"]
+    texts = parts.product(parts, parts).map(&:join) +
+            ["Site © 2024", "All rights reserved.", "(c) 2024", "Copyright © Acme", "(c) the owner", "(c) Acme 2024"]
     texts.select { |text| described_class.copyright?(text) }.should == texts.grep(described_class::COPYRIGHT_TEXT)
     texts.count { |text| described_class.copyright?(text) }.should > 1000
+  end
+
+  it "takes (c) for a copyright notice only before a year" do
+    ["(c) 2024 Acme", "(C)1999-2024 Acme", "(c) Copyright 2019 IBM", "Copyright (c) Acme"].each do |text|
+      described_class.copyright?(text).should be(true)
+    end
+    ["(c) The Secretary may waive the fee.", "(C) the copyright owner provides notice", "(c) 50 copies"].each do |text|
+      described_class.copyright?(text).should be(false)
+    end
   end
 
   it "weighs hid as a class name of its own only" do

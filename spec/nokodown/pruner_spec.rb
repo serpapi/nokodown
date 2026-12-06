@@ -381,6 +381,20 @@ RSpec.describe Nokodown::Pruner do
     end
   end
 
+  describe "copyright lines" do
+    def pruned(html)
+      root = content(html)
+      described_class.new([root], :page).call
+      Nokodown::Dom.text(root)
+    end
+
+    it "keeps clauses numbered (c)" do
+      clause = "<p>(c) to allow the landlord access to the flat for repairs</p>"
+      pruned(story + clause).should end_with(Nokodown::Dom.text(content(clause)))
+      pruned("#{story}<p>(c) 2024 Acme Inc.</p>").should_not include("Acme")
+    end
+  end
+
   describe "article pruning with conditional cleaning off" do
     let(:html) do
       "<p class='byline'>By Jo Pine</p>#{story}#{cards}" \
