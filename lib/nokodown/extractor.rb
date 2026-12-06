@@ -42,7 +42,7 @@ module Nokodown
 
       product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
-      nodes, mode = select_content(body, metadata[:page_type], product_page)
+      nodes, mode = select_content(body, metadata[:page_type], product_page, urls)
       ProtectedEmails.reveal(nodes)
       CardFurniture.remove(nodes) unless mode == :full
       blocks = content(nodes, mode, urls, metadata)
@@ -98,26 +98,36 @@ module Nokodown
       Markdown::RedundantImages.new(nodes, mode, urls).call
     end
 
-    def select_content(body, page_type, product_page)
+    def select_content(body, page_type, product_page, urls)
       return [[body], :full] unless @main_content
 
       attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
-      # changed after it.
+      # changed after it, and Teasers unless attribution changes it.
       stats = Boilerplate.new(body).call.stats
       if product_page
         ProductReviews.new(body).call
         stats = nil
       end
+      stats ||= Stats.new(body)
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
       attribution&.write(selection.nodes)
+      # On a forum thread, the forum's other threads ("Similar threads").
+      teasers = Teasers.new(body, @url, urls, attribution ? nil : stats) if page_type == :forum
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
-        return [lead + cleaned_article(selection.nodes, page_type), :article]
+        return [lead + cleaned_article(selection.nodes, page_type, teasers), :article]
       end
 
+      found = teasers_in(teasers, selection.nodes)
       Pruner.new(selection.nodes, :page).call
-      [selection.nodes, :page]
+      [Teasers.strip(selection.nodes, found), :page]
+    end
+
+    # nodes: where teasers are looked for, before they are cleaned in place;
+    # kept: what they are dropped from.
+    def teasers_in(teasers, nodes, kept = nodes)
+      teasers ? teasers.call(nodes, kept) : {}
     end
 
     # An article body chosen inside <main> can leave out the headline above
@@ -154,17 +164,21 @@ module Nokodown
     # (React apps, card grids) trips it, and a short intro would otherwise pass
     # for the article. When almost nothing is left at all, the content is
     # pruned like a page. Cleaning runs on a copy so it can be undone.
-    def cleaned_article(nodes, page_type)
+    # Teasers are looked for in the content before it is cleaned in place,
+    # or once a cleaned copy is kept, in what it still holds.
+    def cleaned_article(nodes, page_type, teasers = nil)
       copies = nodes.map(&:dup)
       pruner = Pruner.new(copies, :article).call
       if almost_nothing_kept?(copies, nodes)
+        found = teasers_in(teasers, nodes)
         Pruner.new(nodes, :page).call
-        return nodes
+        return Teasers.strip(nodes, found)
       end
-      return copies if keep_conditional_cleaning?(pruner, page_type)
+      return Teasers.strip(copies, teasers_in(teasers, nodes, copies)) if keep_conditional_cleaning?(pruner, page_type)
 
+      found = teasers_in(teasers, nodes)
       Pruner.new(nodes, :article, conditional: false).call
-      nodes
+      Teasers.strip(nodes, found)
     end
 
     # When what conditional cleaning removed from a declared article is mostly
