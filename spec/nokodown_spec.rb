@@ -184,6 +184,42 @@ RSpec.describe Nokodown do
       markdown.should include("- [Diving](https://example.com/topics/diving)")
     end
 
+    it "keeps a menu that links to the page itself on an index page, as tabs with counts" do
+      topics = %w[
+        Anatomy Astronomy Architecture Art Biology Botany Banking Baking Chemistry Climate Cooking Crafts
+        Dentistry Design Drama Diving Ecology Economics Energy Ethics Farming Fashion Fishing Forestry
+        Gardening Geography Geology Glassmaking Hiking History Horses Hunting
+      ]
+      index = "<ul>#{topics.map { |topic| "<li><a href=\"/topics/#{topic.downcase}\">#{topic}</a></li>" }.join}</ul>"
+      menu = '<ul><li><a href="/news">News</a></li><li><a href="https://example.com/page">Topics</a> (8)</li>' \
+             '<li><a href="/events">Events</a></li></ul>'
+
+      markdown = extract("<main><h1>Topics</h1>#{index}#{menu}</main>")
+
+      markdown.should include("- [Baking](https://example.com/topics/baking)")
+      markdown.should include("- [Events](https://example.com/events)")
+    end
+
+    it "keeps the menu of an index page that holds little else" do
+      topics = %w[Anatomy Astronomy Architecture Art Biology Botany Banking Baking Chemistry Climate Cooking Crafts]
+      index = "<ul>#{topics.map { |topic| "<li><a href=\"/topics/#{topic.downcase}\">#{topic}</a></li>" }.join}</ul>"
+      menu = '<ul><li><a href="/news">News</a></li><li><a href="/page">Topics</a></li>' \
+             '<li><a href="/events">Events</a></li></ul>'
+
+      markdown = extract("<main><h1>Topics</h1>#{index}#{menu}</main>")
+
+      markdown.should include("- [Events](https://example.com/events)")
+    end
+
+    it "keeps cards whose tags link to the page itself" do
+      tags = '<div><a href="/tags/tide">tide</a> <a href="/page">energy</a> <a href="/tags/coast">coast</a></div>'
+      card = "<article><h2><a href=\"/notes/lagoon\">The lagoon wall opens</a></h2>#{tags}</article>"
+
+      markdown = extract("<main><h1>Energy</h1>#{card}<p>Two more notes this week.</p></main>")
+
+      markdown.should include("## [The lagoon wall opens](https://example.com/notes/lagoon)")
+    end
+
     it "drops the few menu links left in a content area that holds almost nothing else" do
       html = '<main><a href="#content">Skip to content</a><div><a href="/shop">Shop all products</a> ' \
              '<a href="/help">Help and contact</a> <a href="/account">Your account</a></div><p>Sold out.</p></main>'

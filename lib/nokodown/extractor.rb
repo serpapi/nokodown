@@ -116,11 +116,11 @@ module Nokodown
       teasers = Teasers.new(body, @url, urls, attribution ? nil : stats) if page_type == :forum
       if selection.mode == :article
         lead = @title ? title_lead(selection.nodes) : []
-        return [lead + cleaned_article(selection.nodes, page_type, teasers), :article]
+        return [lead + cleaned_article(selection.nodes, page_type, urls, teasers), :article]
       end
 
       found = teasers_in(teasers, selection.nodes)
-      Pruner.new(selection.nodes, :page).call
+      Pruner.new(selection.nodes, :page, urls: urls).call
       [Teasers.strip(selection.nodes, found), :page]
     end
 
@@ -166,18 +166,18 @@ module Nokodown
     # pruned like a page. Cleaning runs on a copy so it can be undone.
     # Teasers are looked for in the content before it is cleaned in place,
     # or once a cleaned copy is kept, in what it still holds.
-    def cleaned_article(nodes, page_type, teasers = nil)
+    def cleaned_article(nodes, page_type, urls, teasers = nil)
       copies = nodes.map(&:dup)
       pruner = Pruner.new(copies, :article).call
       if almost_nothing_kept?(copies, nodes)
         found = teasers_in(teasers, nodes)
-        Pruner.new(nodes, :page).call
+        Pruner.new(nodes, :page, urls: urls).call
         return Teasers.strip(nodes, found)
       end
       return Teasers.strip(copies, teasers_in(teasers, nodes, copies)) if keep_conditional_cleaning?(pruner, page_type)
 
       found = teasers_in(teasers, nodes)
-      Pruner.new(nodes, :article, conditional: false).call
+      Pruner.new(nodes, :article, conditional: false, urls: urls).call
       Teasers.strip(nodes, found)
     end
 

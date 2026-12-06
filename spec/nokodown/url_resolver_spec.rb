@@ -109,4 +109,71 @@ RSpec.describe Nokodown::UrlResolver do
     urls.resolve("/é|").should == "https://example.com/%C3%A9%7C"
     urls.resolve("/a-b._~:@!$&'()*+,;=%41").should == "https://example.com/a-b._~:@!$&'()*+,;=%41"
   end
+
+  describe "#current_page?" do
+    let(:urls) { described_class.new("https://example.com/category/%E3%83%A1/?sort=new") }
+
+    it "matches links to the page whatever the case of its host or escapes" do
+      urls.current_page?("https://EXAMPLE.com/category/%e3%83%a1/?sort=new").should == true
+      urls.current_page?("?sort=new").should == true
+      urls.current_page?("/category/メ/?sort=new").should == true
+      urls.current_page?("/category/ア/?sort=new").should == false
+      urls.current_page?("/category/アメ/?sort=new").should == false
+      urls.current_page?("").should == false
+    end
+
+    it "does not match the same path with another scheme, host or trailing slash, as a redirect links" do
+      urls.current_page?("http://example.com/category/%E3%83%A1/?sort=new").should == false
+      urls.current_page?("https://www.example.com/category/%E3%83%A1/?sort=new").should == false
+      urls.current_page?("/category/%E3%83%A1?sort=new").should == false
+      described_class.new("https://example.com/docs").current_page?("https://example.com/docs/").should == false
+      described_class.new("https://example.com").current_page?("https://example.com/").should == true
+    end
+
+    it "does not match other pages or a part of the page" do
+      urls.current_page?("/category/%E3%83%A1/?sort=old").should == false
+      urls.current_page?("https://example.com:8080/category/%E3%83%A1/?sort=new").should == false
+      urls.current_page?("#comments").should == false
+      urls.current_page?("javascript:void(0)").should == false
+    end
+
+    it "does not take a redirector page for the page it sends to" do
+      described_class.new("https://steamcommunity.com/linkfilter/?u=https%3A%2F%2Fexample.org%2F")
+        .current_page?("https://example.org/").should == false
+    end
+
+    it "compares links as written, before cleaning drops what tells pages apart" do
+      amazon = described_class.new("https://www.amazon.com/dp/B074C444BT")
+      amazon.current_page?("/dp/B074C444BT?binding=hardcover&ref_=saga_sdp").should == false
+      amazon.current_page?("/dp/B074C444BT?ref_=saga_sdp").should == true
+    end
+
+    it "matches nothing on a page addressed with a fragment, which an app may route by" do
+      described_class.new("https://example.github.io/course/#/lesson-1/").current_page?("/course/").should == false
+      wiki = described_class.new("https://tiddlywiki.com/#TiddlerLinks")
+      wiki.current_page?("https://tiddlywiki.com/").should == false
+    end
+
+    it "matches a directory page's own links, not the directories it lists" do
+      debian = described_class.new("https://sources.debian.org/prefix/a/")
+      debian.current_page?("/src/a-el/").should == false
+      ["/prefix/a/", "../a/", "./"].each { |href| debian.current_page?(href).should == true }
+      docs = described_class.new("https://docs.rs/aws-sdk-ec2/latest/aws_sdk_ec2/operation/index.html")
+      docs.current_page?("accept_address_transfer/index.html").should == false
+      docs.current_page?("./ec2").should == false
+      ["index.html", "../operation/index.html", "../../aws_sdk_ec2/operation/index.html"].each do |href|
+        docs.current_page?(href).should == true
+      end
+      deep = described_class.new("https://example.org/#{'a/' * 5000}page")
+      Thread.new { deep.current_page?("../a/page") }.value.should == true
+      root = described_class.new("https://pypi.nvidia.com/")
+      root.current_page?("agentiq-agno/").should == false
+      root.current_page?("https://gabebw.com").should == false
+      root.current_page?("https://pypi.nvidia.com/شعر").should == false
+      root.current_page?("https://PYPI.nvidia.com/").should == true
+      ["/", ".", "//pypi.nvidia.com", "https://pypi.nvidia.com/?"].each do |href|
+        root.current_page?(href).should == true
+      end
+    end
+  end
 end
