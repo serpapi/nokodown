@@ -593,6 +593,34 @@ RSpec.describe Nokodown::Teasers do
     text.should_not include("Nephrology Fellowship Application Thread")
   end
 
+  it "looks for no teasers where cleaning already dropped them, whatever the posts link to" do
+    Nokodown::Teasers.any_instance.should_not_receive(:runs)
+    text = "The starter rose again after two warm feeds. " * 6 +
+           "See <a href='/threads/feeding-schedule.31/'>feeding</a> and <a href='/threads/rye-flour.42/'>rye</a>."
+    posts = %w[wren basil sage].map do |name|
+      "<article class='message'><span class='username'>#{name}</span> <time datetime='2024-10-08'>Oct 8, 2024</time>" \
+        "<div class='message-body'><div class='bbWrapper'>#{text}</div></div></article>"
+    end.join
+    rows = ["Starter not rising", "Best flour for a rye starter", "How often to feed a starter"].map do |title|
+      link = "<a href='/threads/#{title.downcase.tr(" ", "-")}.#{title.size}/'>#{title}</a>"
+      "<div class='structItem'><div class='title'>#{link}</div><time datetime='2013-08-01'>Aug 1, 2013</time></div>"
+    end.join
+    html = "<html><head><meta name='generator' content='XenForo'></head><body><h1>Starter smells like acetone</h1>" \
+           "<main><div class='block'>#{posts}</div><div class='block'><h2>Similar threads</h2>#{rows}</div></main>" \
+           "</body></html>"
+
+    Nokodown.to_markdown(html, url: "https://forum.example.com/threads/starter.900/").should include("two warm feeds")
+  end
+
+  it "looks for no teasers below a thread too short to lose them" do
+    Nokodown::Teasers.any_instance.should_not_receive(:runs)
+    replies = %r{<article class="message message--post js-post js-inlineModContainer  " itemscope.*</article>}m
+    html = fixture("forum_similar_threads.html").sub(replies, "")
+    url = "https://forums.studentdoctor.net/threads/official-2024-2025-infectious-disease-application-thread.1498484/"
+
+    Nokodown.to_markdown(html, url: url).should include("Nephrology Fellowship Application Thread")
+  end
+
   it "takes the letter XenForo shows for a member without an avatar for a picture" do
     avatar = "<span class='avatar avatar--default' role='img' aria-label='Jingleley'>J</span>"
     html = fixture("forum_similar_threads.html").gsub(/<img src="[^"]+" alt="(?:Deecee2DO|WildWing)"[^>]*>/, avatar)
