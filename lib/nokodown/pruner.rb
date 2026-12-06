@@ -381,9 +381,22 @@ module Nokodown
         next if text.empty? || text.length > 200
 
         boilerplate = text.length <= 80 && text.match?(Patterns::BOILERPLATE_TEXT)
-        copyright = Patterns.copyright?(text) && node.at_css("img").nil?
+        copyright = Patterns.copyright?(text) && node.at_css("img").nil? && !named_in_sentence?(node, text)
         remove(node) if boilerplate || copyright
       end
+    end
+
+    # A sentence can name the words of a notice ("need not print <i>all rights
+    # reserved</i>"); a symbol or a year at the start still makes one.
+    def named_in_sentence?(node, text)
+      return false unless Boilerplate::PHRASING.include?(node.name) && !text.match?(Patterns::COPYRIGHT_START)
+
+      block = node.parent
+      block = block.parent while block&.element? && Boilerplate::PHRASING.include?(block.name)
+      return false unless block&.element?
+
+      @sentence_chars ||= {}
+      known(@sentence_chars, block) { Dom.char_count(block.content) } - Dom.char_count(text) >= SENTENCE_TEXT
     end
 
     # Links and boxes styled as buttons ("Add to cart", "Book a demo") are
