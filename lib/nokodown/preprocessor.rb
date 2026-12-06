@@ -24,6 +24,10 @@ module Nokodown
     CONTROLS = "dialog, textarea, output"
     FULL_CONTROLS = "dialog:not([open])"
 
+    # Webflow shows a sent form's message by setting its display.
+    FORM_MESSAGES = Set.new(%w[w-form-done w-form-fail]).freeze
+    SHOWN_STYLE = /(?:\A|;)\s*display\s*:\s*(?!none\b)[a-z]/i.freeze
+
     HIDDEN_CLASSES = Set.new(%w[
       hidden hide d-none is-hidden u-hidden visually-hidden visuallyhidden sr-only screen-reader-text
       screen-reader-only screenreader-only a11y-hidden offscreen invisible element-invisible
@@ -34,7 +38,8 @@ module Nokodown
     # elements that could be hidden. Lexbor walks the tree once for each
     # selector of a list, but once for :is() of them; the results and their
     # document order are the same.
-    HIDDEN_SELECTORS = (%w[[hidden] [aria-hidden=true] [style]] + HIDDEN_CLASSES.map { |name| ".#{name}" }).freeze
+    HIDDEN_SELECTORS = (%w[[hidden] [aria-hidden=true] [style]] +
+                        (HIDDEN_CLASSES + FORM_MESSAGES).map { |name| ".#{name}" }).freeze
     HIDDEN_CANDIDATES = ":is(#{HIDDEN_SELECTORS.join(", ")})".freeze
 
     # Utility classes that make a "hidden" element visible again at some breakpoint.
@@ -431,7 +436,10 @@ module Nokodown
 
     def hidden_by_class?(node)
       classes = node["class"].to_s.split
-      classes.any? { |c| HIDDEN_CLASSES.include?(c) } && classes.none? { |c| c.match?(RESPONSIVE_SHOW) }
+      return false if classes.any? { |c| c.match?(RESPONSIVE_SHOW) }
+
+      classes.any? { |c| HIDDEN_CLASSES.include?(c) } ||
+        (classes.any? { |c| FORM_MESSAGES.include?(c) } && !node["style"].to_s.match?(SHOWN_STYLE))
     end
 
     def disclosure?(node)
