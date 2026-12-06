@@ -18,7 +18,7 @@ module Nokodown
       LESS_THAN = "<".ord
       BACKTICK = "`".ord
       EMAIL_LOCAL_BYTES = Set.new((0..127).select { |byte| byte.chr.match?(/[#{Text::EMAIL_LOCAL}]/) }).freeze
-      UNSAFE_SCHEME = /\A\s*(?:javascript|vbscript|data|tel|sms):/i.freeze
+      UNSAFE_SCHEME = /\A\s*(?:javascript|vbscript|data|tel|sms|file):/i.freeze
       FOOTNOTE_MARKER = /\A\s*(?:\[[^\]]{1,8}\]|[*†‡§]+)\s*\z/.freeze
       # Exponents are often written with the minus sign "−", not "-".
       SCRIPT_TEXT = /\A[0-9+\-−=()]+(?:,[0-9+\-−=()]+)*\z/.freeze
@@ -48,8 +48,8 @@ module Nokodown
       WORD_END = /[\p{L}\p{N}]\z/.freeze
 
       # Absolute URL worth linking to, or nil for in-page anchors, links to
-      # the page itself, scripts and phone numbers. A player may play the
-      # page itself.
+      # the page itself, scripts, phone numbers and files on the author's
+      # computer. A player may play the page itself.
       def self.link_url(href, urls, player: false)
         href = UrlResolver.normalize(href)
         return if href.empty? || href.start_with?("#") || href.match?(UNSAFE_SCHEME)
