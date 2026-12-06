@@ -60,6 +60,71 @@ RSpec.describe Nokodown::PostAttribution do
     markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
   end
 
+  it "keeps what a post's body holds under a member panel's class" do
+    quote = "<blockquote><div class='message-user'><a class='username' href='/members/celia'>celia</a></div>" \
+            "<p>Rye flour wakes a sluggish starter faster than anything else I have tried.</p></blockquote>"
+    bodies = [
+      ["wren", "<p>I keep it beside a bowl of <span class='user-info'>green apples</span> all night.</p>" \
+               "#{quote}<p>#{question}</p>"],
+      ["basil", "<p>#{answer}</p><pre><code>feed(<span class='userinfo'>starter</span>)</code></pre>"]
+    ]
+    wrapped = ->(body) { "<div class='message-content'><div class='bbWrapper'>#{body}</div></div>" }
+    [wrapped, ->(body) { body }].each do |wrap|
+      posts = bodies.map do |name, body|
+        user = "<h4 class='message-name'><a class='username' href='/members/#{name}'>#{name}</a></h4>"
+        "<article class='message'><section class='message-user'>#{user}" \
+          "<dl class='pairs'><dt>Joined</dt><dd>Jan 2020</dd></dl></section><div class='message-main'>" \
+          "<header class='message-attribution'>#{user}<a href='/posts/1'>" \
+          "<time datetime='2024-05-03T08:45:00Z'>May 3, 2024</time></a></header>#{wrap.call(body)}</div></article>"
+      end
+      markdown = thread(posts)
+
+      markdown.should include("a bowl of green apples all night")
+      markdown.should include("feed(starter)")
+      markdown.should include("celia")
+      markdown.scan(/\*\*(?:wren|basil)\*\*/).size.should == 2
+    end
+  end
+
+  it "keeps the member panel of a reply nested in a post" do
+    comment = lambda do |name, day, body, replies: "", head: true, panel: ""|
+      date = "<div class='comment-head'><time datetime='2024-05-0#{day}T08:45:00Z'>May #{day}, 2024</time></div>"
+      "<div class='comment'><div class='user-info'><a class='username' href='/u/#{name}'>#{name}</a> " \
+        "Posts: 12#{panel}</div>#{date if head}" \
+        "<div class='comment-body'><p>#{body}</p></div>#{replies}</div>"
+    end
+    [
+      comment.call("basil", 4, answer),
+      comment.call("basil", 3, answer),
+      comment.call("basil", 4, answer, head: false),
+      comment.call("basil", 4, answer, head: false, panel: " <time datetime='2024-05-04T08:45:00Z'>May 4, 2024</time>")
+    ].each do |reply|
+      opening = comment.call("wren", 3, question, replies: "<div class='replies'>#{reply}</div>")
+      markdown = thread([opening, comment.call("fern", 5, question.upcase)])
+
+      markdown.should include("**wren** · May 3, 2024\n\n#{question}")
+      markdown.should include("**fern** · May 5, 2024")
+      markdown.should match(/\*\*basil\*\*.*\n\n(?:May [34], 2024\n\n)?#{Regexp.escape(answer)}/)
+      markdown.scan(/\*\*(?:wren|fern)\*\*/).size.should == 2
+    end
+  end
+
+  it "drops a panel that holds only the poster's letter avatar" do
+    posts = [%w[Marlowe M], %w[Jenkins J]].zip([question, answer]).map do |(name, letter), body|
+      avatar = "<a class='avatar avatar--default' href='/members/#{name}'>" \
+               "<span role='img' aria-label='#{name}'>#{letter}</span></a>"
+      user = "<a class='username' href='/members/#{name}'>#{name}</a>"
+      "<article class='message message--simple'><header class='message-user'>#{avatar}</header>" \
+        "<div class='message-main'><header class='message-attribution'>#{user} " \
+        "<time datetime='2024-04-01T10:00:00Z'>Apr 1, 2024</time></header>" \
+        "<div class='message-content'><div class='bbWrapper'>#{body}</div></div></div></article>"
+    end
+    markdown = thread(posts)
+
+    markdown.should include("**Marlowe** · Apr 1, 2024\n\n#{question}")
+    markdown.should_not match(/^\*\*[MJ]\*\*$/)
+  end
+
   it "shows a full date where the page shows a relative one" do
     markdown = thread([
       post("wren", "<time datetime='2024-04-02T05:03:15Z'><span>April 2, 2024</span><span>1 yr</span></time>", question),
