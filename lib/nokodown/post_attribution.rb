@@ -261,17 +261,29 @@ module Nokodown
     def replaced(post, subjects)
       placement = post.placement
       header = placement.header if repeats?(placement, post.author, post.date, subjects)
-      [header, author_panel(post.author, post.date, placement.body, subjects), *member_panels(post.node, placement.body),
+      [header, author_panel(post.author, post.date, placement.body, subjects),
+       *member_panels(post.node, placement.body, name(post.author)),
        *copies(post.node, post.date, placement.body)].compact
     end
 
     # The member panel beside a post (XenForo's message-user) names the
     # poster as well when the name is read from the header: Boilerplate
-    # would reduce it to a second line.
-    def member_panels(post, body)
+    # would reduce it to a second line. A panel naming someone else is a
+    # nested reply's, and one in code is code.
+    def member_panels(post, body, author)
       post.css("[class]").select do |node|
-        MemberPanel.panel?(node) && !quoted?(node) && !inside?(node, body) && !inside?(body, node)
+        MemberPanel.panel?(node) && !quoted?(node) && !inside?(node, body) && !inside?(body, node) &&
+          Dom.ancestors_named(node, "pre").none? && !names_other?(node, author)
       end
+    end
+
+    # A letter avatar ("M" for Marlowe) or "@marlowe" names the poster too.
+    def names_other?(panel, author)
+      name = MemberPanel.name(panel)&.sub(BY, "")&.downcase
+      return false if name.nil? || name.empty?
+
+      own = author.downcase
+      !own.start_with?(name) && !name.start_with?(own)
     end
 
     # The names before the date, nearest first: a thread's header reads
