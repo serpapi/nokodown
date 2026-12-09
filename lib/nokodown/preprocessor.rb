@@ -16,13 +16,18 @@ module Nokodown
     # evaluation stops 10,000 levels down, and these run before deep
     # elements are flattened.
     JUNK_SELECTOR = ":is(#{JUNK})".freeze
+    JUNK_TAGS = JUNK.split(",").map(&:freeze).freeze
     # XPath lists the same links in the same order as css("a"), in half the
     # time. The axis is spelled out because ".//a" stops 10,000 levels down.
     LINKS_XPATH = "descendant::a"
-    # Visible text that is not content, but is when a whole page, or a
-    # selection of it, is converted; a closed dialog is never visible.
+    EMPTY_HREF_CANDIDATES = "a:not([href^='h'], [href^='/'], [href^='#'])"
     CONTROLS = "dialog, textarea, output"
     FULL_CONTROLS = "dialog:not([open])"
+    LINE_NUMBER_PRE_CSS = ":is([class*=line i], [class*=gutter i], [class*=ln-num i])"
+    LINE_NUMBER_TD_CSS = "td:is([class*=line i], [class*=gutter i], [class*=ln-num i])"
+    UTILITY_INPUT_TYPES = Set.new(%w[search email password]).freeze
+    UTILITY_ACTION = /search|subscribe|newsletter|login|sign-?in|sign-?up/i.freeze
+    DIGIT = /\d/.freeze
 
     # Webflow shows a sent form's message by setting its display.
     FORM_MESSAGES = Set.new(%w[w-form-done w-form-fail]).freeze
@@ -41,6 +46,76 @@ module Nokodown
     HIDDEN_SELECTORS = (%w[[hidden] [aria-hidden=true] [style]] +
                         (HIDDEN_CLASSES + FORM_MESSAGES).map { |name| ".#{name}" }).freeze
     HIDDEN_CANDIDATES = ":is(#{HIDDEN_SELECTORS.join(", ")})".freeze
+    ATTR_HIDDEN_AND_LANDMARKS_CSS = ":is([role=main], [itemprop~=articleBody], " \
+                                    "[hidden], [aria-hidden=true]:not(svg), " \
+                                    "[style]:is([style*=display i][style*=none i], " \
+                                    "[style*=visibility i][style*=hidden i]))"
+    FUSED_PRESCAN_CSS = ":is(noscript, [role=main], [itemprop~=articleBody], " \
+                        "[hidden], [aria-hidden=true]:not(svg), " \
+                        "[style]:is([style*=display i][style*=none i], [style*=visibility i][style*=hidden i]))"
+    FUSED_PRESCAN_NO_AB_CSS = ":is(noscript, [role=main], " \
+                              "[hidden], [aria-hidden=true]:not(svg), " \
+                              "[style]:is([style*=display i][style*=none i], [style*=visibility i][style*=hidden i]))"
+    NON_VOID_JUNK_AND_MEDIA_CSS = ":is(script,style,noscript,template,object,embed,applet,canvas,map,svg," \
+                                  "select,option,optgroup,datalist,progress,meter,keygen,frame,frameset," \
+                                  "portal,slot,dialog,textarea,output,iframe,video,audio,pre,table[class])".freeze
+    CONTROL_DOC_NUM_CSS = ":is(video, audio, #{JUNK}, #{CONTROLS}, " \
+                          "pre [class], table[class] td[class], #{HIDDEN_SELECTORS.join(", ")})".freeze
+    HIDDEN_CLASS_MAP = HIDDEN_CLASSES.each_with_object({}) { |k, h| h[k] = 1 }.merge(
+      FORM_MESSAGES.each_with_object({}) { |k, h| h[k] = 2 }
+    ).freeze
+    TAG_JUNK = 1
+    TAG_META = 2
+    TAG_IFRAME = 3
+    TAG_MEDIA = 4
+    TAG_PICTURE = 5
+    TAG_IMG = 6
+    TAG_LINK = 7
+    TAG_PRE = 8
+    TAG_TABLE = 9
+    TAG_FORM = 10
+    TAG_INPUT = 11
+    TAG_BUTTON = 12
+    TAG_LABEL = 13
+    TAG_HEADING = 14
+    TAG_VOID_BREAK = 15
+    TAG_FORMATTING = 16
+    TAG_MAIN = 17
+    TAG_ARTICLE = 18
+    FUSED_TAG_DISPATCH = {}.tap do |h|
+      JUNK_TAGS.each { |t| h[t] = TAG_JUNK }
+      %w[dialog textarea output].each { |t| h[t] = TAG_JUNK }
+      h["meta"] = TAG_META
+      h["iframe"] = TAG_IFRAME
+      h["video"] = TAG_MEDIA
+      h["audio"] = TAG_MEDIA
+      h["picture"] = TAG_PICTURE
+      h["img"] = TAG_IMG
+      h["a"] = TAG_LINK
+      h["pre"] = TAG_PRE
+      h["table"] = TAG_TABLE
+      h["form"] = TAG_FORM
+      h["input"] = TAG_INPUT
+      h["button"] = TAG_BUTTON
+      h["label"] = TAG_LABEL
+      %w[h1 h2 h3 h4 h5 h6].each { |t| h[t] = TAG_HEADING }
+      h["br"] = TAG_VOID_BREAK
+      h["hr"] = TAG_VOID_BREAK
+      %w[b big code em font i nobr s small strike strong tt u].each { |t| h[t] = TAG_FORMATTING }
+      h["main"] = TAG_MAIN
+      h["article"] = TAG_ARTICLE
+    end.freeze
+    # Maps common HTML tag names to a shared frozen name and its fused dispatch code.
+    FUSED_TAG_INFO = {}.tap do |h|
+      %w[
+        div a li span p ul img strong h3 br h2 input td label section h4 em i figure tr b time nav button
+        article ol header footer main aside table tbody thead th form h1 h5 h6 blockquote pre code small
+        figcaption hr dl dt dd iframe picture source video audio svg script style template noscript meta
+        link select textarea option fieldset legend canvas map area wbr col colgroup caption sup sub u s
+        del ins mark abbr cite q dfn kbd samp var address details summary dialog menu
+      ].each { |t| h[t.freeze] = [t.freeze, FUSED_TAG_DISPATCH[t]].freeze }
+      FUSED_TAG_DISPATCH.each { |t, tc| h[t.freeze] ||= [t.freeze, tc].freeze }
+    end.freeze
 
     # Utility classes that make a "hidden" element visible again at some breakpoint.
     RESPONSIVE_SHOW = /\A(?:(?:sm|md|lg|xl|2xl):(?:block|flex|grid|inline|inline-block|inline-flex|table|contents)|d-(?:sm|md|lg|xl|xxl)-(?:block|flex|grid|inline|inline-block|inline-flex|table))\z/.freeze
@@ -74,10 +149,16 @@ module Nokodown
       data-fallback-src data-actualsrc data-thumb data-url data-echo data-img-src
     ].freeze
     LAZY_SRC = (HIGH_RES_SRC + OTHER_LAZY_SRC).freeze
-    # All but the generic names that hold an image only on an image marked
-    # as lazy; on others they are links or IDs.
-    OTHER_LAZY_ONLY_SRC = (OTHER_LAZY_SRC - %w[data-url data-echo data-img-src]).freeze
     LAZY_SRCSET = %w[data-srcset data-lazy-srcset data-original-set].freeze
+    LAZY_MARKED_ONLY = { "data-url" => true, "data-echo" => true, "data-img-src" => true }.freeze
+    LAZY_SRCSET_SET = { "data-srcset" => true, "data-lazy-srcset" => true, "data-original-set" => true }.freeze
+    LAZY_PRIO = {}.tap do |h|
+      idx = 0
+      HIGH_RES_SRC.each { |a| h[a] = (idx += 1) }
+      h["data-a-dynamic-image"] = (idx += 1)
+      OTHER_LAZY_SRC.each { |a| h[a] = (idx += 1) }
+      LAZY_SRCSET.each { |a| h[a] = (idx += 1) }
+    end.freeze
     # What a template writes for a missing value.
     NO_VALUE = /\A(?:false|true|null|nil|none|undefined|NaN)\z/i.freeze
 
@@ -101,52 +182,351 @@ module Nokodown
       UrlResolver.normalize(src).match?(VIDEO_HOSTS)
     end
 
+    attr_reader :prescan_hidden, :prescan_landmarks, :marked_likes, :streamed_placed, :streamed_parents, :noscript_mutated
+    attr_reader :prescan_hidden_tags, :prescan_hidden_codes, :may_have_chrome_itemtype, :doc_numbered
+
     # full: the whole page, or a selection of it, is converted, so only what
     # a reader cannot see goes; forms, buttons, labels and open dialogs stay.
-    def initialize(body, full: false)
+    def initialize(body, full: false, assign_keys: true, mark_anchors: true,
+                   article_body_nodes: nil, body_h1s: nil, prescan: nil)
       @body = body
       @full = full
+      @assign_keys = assign_keys
+      @mark_anchors = mark_anchors
+      @article_body_nodes = article_body_nodes
+      @initial_body_h1s = body_h1s
+      @prescan = prescan
+      @streamed_placed = false
+      @streamed_parents = nil
+      @noscript_mutated = false
+      @doc_numbered = false
     end
 
     def call
       place_streamed_segments
       @body.xpath(".//comment()").to_a.each(&:remove)
       unwrap_noscript
-      @body.css("img").to_a.each { |img| restore_lazy_image(img) }
-      restore_picture_sources
-      @body.xpath(LINKS_XPATH).to_a.each { |link| restore_link_target(link) if UrlResolver.normalize(link["href"]).empty? }
-      @body.css("video, audio").to_a.each { |media| keep_playable(media) }
-      CardFurniture.mark(@body) unless @full
-      @body.css(JUNK_SELECTOR).to_a.each(&:remove)
-      LeakedMarkup.clean(@body)
-      @body.css(@full ? FULL_CONTROLS : CONTROLS).to_a.each(&:remove)
-      @body.css("iframe").to_a.each { |iframe| iframe.remove unless Preprocessor.video_embed?(iframe["src"]) }
-      @body.css("pre [class], table[class] td[class]").to_a.each { |node| node.remove if node["class"].downcase.match?(LINE_NUMBERS) }
-      remove_hidden
-      remove_form_controls
-      flatten_deep_elements
-      elements = Dom.elements(@body)
-      HeadingAnchors.mark(@body, elements)
-      Dom.assign_keys(@body, elements)
+      run_dom_passes
+      if @assign_keys
+        elements = Dom.elements(@body)
+        HeadingAnchors.mark(@body, elements) if @mark_anchors
+        Dom.assign_keys(@body, elements)
+      elsif @mark_anchors
+        HeadingAnchors.mark(@body)
+      end
+      self
+    end
+
+    # Runs the steps that must happen before Stats' fused cleaning walk: places
+    # streamed segments, unwraps qualifying <noscript> nodes, and records the
+    # prescan hits needed during the walk.
+    def call_before_hidden
+      @prescan_hidden = nil
+      @prescan_hidden_tags = nil
+      @prescan_hidden_codes = nil
+      @prescan_landmarks = nil
+      @body_h1s = @initial_body_h1s ? @initial_body_h1s.dup : nil
+      @h1s_pre_walk = !@body_h1s.nil?
+      @body_h1_logo = nil
+      @body_h1_checked = nil
+      @may_have_chrome_itemtype = false
+      @streamed_placed = false
+      @streamed_parents = nil
+      @noscript_mutated = false
+      @doc_numbered = false
+
+      if @prescan
+        segments = @prescan.prescan_segments
+        noscripts = @prescan.prescan_noscripts
+        hidden = @prescan.prescan_hidden
+        hidden_tags = @prescan.prescan_hidden_tags
+        hidden_codes = @prescan.prescan_hidden_codes
+        landmarks = @prescan.prescan_landmarks
+      else
+        ab_known = !@article_body_nodes.nil?
+        hits = @body.css_impl(ab_known ? FUSED_PRESCAN_NO_AB_CSS : FUSED_PRESCAN_CSS)
+        if hits.empty?
+          @prescan_landmarks = @article_body_nodes if ab_known && !@article_body_nodes.empty?
+          return true
+        end
+
+        landmarks = ab_known && !@article_body_nodes.empty? ? @article_body_nodes.dup : nil
+        segments, noscripts, hidden, hidden_tags, hidden_codes, landmarks =
+          classify_prescan_nodes(hits.to_a, landmarks: landmarks, check_ab: !ab_known, collect_early: true)
+      end
+
+      full_rescan = false
+      if segments
+        place_streamed_segments_list(segments)
+        full_rescan = true
+      end
+      inserted_imgs = nil
+      if noscripts
+        inserted_imgs = []
+        if unwrap_noscript_list(noscripts, inserted_imgs)
+          @noscript_mutated = true
+          full_rescan = true
+        elsif !inserted_imgs.empty?
+          @noscript_mutated = true
+        end
+      end
+      if full_rescan
+        @may_have_chrome_itemtype = true
+        @body_h1s = nil
+        @h1s_pre_walk = false
+        @body_h1_logo = nil
+        @body_h1_checked = nil
+        unless @streamed_placed && @noscript_mutated
+          _, _, hidden, hidden_tags, hidden_codes, landmarks =
+            classify_prescan_nodes(@body.css_impl(ATTR_HIDDEN_AND_LANDMARKS_CSS).to_a, check_ab: true)
+        end
+      elsif inserted_imgs && !inserted_imgs.empty?
+        @may_have_chrome_itemtype = inserted_imgs.any? { |img| img.key?("itemtype") }
+        _, _, hidden, hidden_tags, hidden_codes, landmarks =
+          classify_prescan_nodes(inserted_imgs, hidden: hidden, hidden_tags: hidden_tags,
+                                                hidden_codes: hidden_codes, landmarks: landmarks,
+                                                check_ab: true)
+      end
+      @prescan_hidden = hidden
+      @prescan_hidden_tags = hidden_tags
+      @prescan_hidden_codes = hidden_codes
+      @prescan_landmarks = landmarks
+      true
+    end
+
+    # Completes preprocessing when the fused walk stops for pre-keyed or deep markup.
+    def finish_from_deep_abort(removed_hidden = nil, removed_controls = nil, pre_total = nil, kept_hidden = nil,
+                               removed_control_parents: nil, removed_h1_a_controls: nil,
+                               removed_h1_a_control_parents: nil,
+                               removed_panel_hidden: nil, pre_panel_ids: nil)
+      @body.xpath(".//comment()").to_a.each(&:remove)
+      run_dom_passes(removed_hidden: removed_hidden, removed_controls: removed_controls,
+                     pre_total: pre_total, kept_hidden: kept_hidden,
+                     removed_control_parents: removed_control_parents,
+                     removed_h1_a_controls: removed_h1_a_controls,
+                     removed_h1_a_control_parents: removed_h1_a_control_parents,
+                     removed_panel_hidden: removed_panel_hidden, pre_panel_ids: pre_panel_ids)
+    end
+
+    def mark_like_meta(meta)
+      parent = meta.parent
+      return unless parent && !parent.key?(CardFurniture::LIKES)
+
+      pip = parent["itemprop"]
+      return unless pip && pip.split(Dom::HTML_WS).include?("interactionStatistic")
+
+      if CardFurniture.like_counter?(parent)
+        parent[CardFurniture::LIKES] = ""
+        @marked_likes = true
+      end
+    end
+
+    # Drops non-void junk, media and line numbers under root so root.content
+    # holds only visible text when judging a large hidden page wrapper.
+    def strip_junk_for_char_count(root)
+      nodes = root.css_impl(NON_VOID_JUNK_AND_MEDIA_CSS)
+      ln_containers = nil
+      unless nodes.empty?
+        nodes.to_a.each do |node|
+          next unless node.parent
+
+          nm = node.name
+          if nm == "pre" || nm == "table"
+            (ln_containers ||= []) << node
+          elsif nm == "iframe"
+            node.remove unless Preprocessor.video_embed?(node["src"])
+          elsif nm == "video" || nm == "audio"
+            keep_playable(node)
+          else
+            node.remove
+          end
+        end
+      end
+
+      rn = root.name
+      if rn == "pre"
+        remove_line_numbers_in(root, "pre")
+      elsif rn == "table" && root.key?("class")
+        remove_line_numbers_in(root, "table")
+      end
+      return unless ln_containers
+
+      ln_containers.each do |container|
+        next unless container.parent
+
+        remove_line_numbers_in(container, container.name)
+      end
+    end
+
+    def remove_line_numbers_in(container, name)
+      selector = name == "pre" ? LINE_NUMBER_PRE_CSS : LINE_NUMBER_TD_CSS
+      nodes = container.css_impl(selector)
+      return false if nodes.empty?
+
+      nodes.to_a.each do |node|
+        node.remove if node["class"].downcase.match?(LINE_NUMBERS)
+      end
+      true
+    end
+
+    # Every later step reads href, which may be missing or blank. A
+    # template placeholder ("{url}") is no target.
+    def restore_link_target(link)
+      LINK_TARGETS.each do |name|
+        raw = link[name]
+        next unless raw
+
+        val = !raw.empty? && raw.getbyte(0) > 32 && raw.getbyte(-1) > 32 ? raw : raw.strip
+        next if val.empty?
+
+        link["href"] = val unless val.include?("{") || val.include?("}")
+        return
+      end
     end
 
     private
 
+    def run_dom_passes(removed_hidden: nil, removed_controls: nil, pre_total: nil, kept_hidden: nil,
+                       removed_control_parents: nil, removed_h1_a_controls: nil,
+                       removed_h1_a_control_parents: nil,
+                       removed_panel_hidden: nil, pre_panel_ids: nil)
+      @body.css("img").to_a.each { |img| restore_and_clean_image(img) }
+      @body.css("picture").to_a.each { |picture| restore_picture_source(picture) }
+      @body.css_impl(EMPTY_HREF_CANDIDATES).to_a.each do |link|
+        href = link["href"]
+        if href.nil? || href.empty? || (href.getbyte(0) <= 32 && UrlResolver.normalize(href).empty?)
+          restore_link_target(link)
+        end
+      end
+      media_nodes = @body.css("video, audio").to_a
+      @doc_numbered = true unless media_nodes.empty?
+      media_nodes.each { |media| keep_playable(media) }
+      @marked_likes = true if !@full && CardFurniture.mark(@body)
+      junk_nodes = @body.css(JUNK_SELECTOR).to_a
+      @doc_numbered = true unless junk_nodes.empty?
+      junk_nodes.each(&:remove)
+      ctrl_nodes = @body.css(@full ? FULL_CONTROLS : CONTROLS).to_a
+      @doc_numbered = true if !@full && !ctrl_nodes.empty?
+      ctrl_nodes.each(&:remove)
+      @body.css("iframe").to_a.each { |iframe| iframe.remove unless Preprocessor.video_embed?(iframe["src"]) }
+      ln_nodes = @body.css("pre [class], table[class] td[class]").to_a
+      @doc_numbered = true unless ln_nodes.empty?
+      ln_nodes.each do |node|
+        node.remove if node["class"].downcase.match?(LINE_NUMBERS)
+      end
+      if pre_total
+        remove_hidden(pre_total, removed_controls, kept_hidden,
+                      removed_control_parents: removed_control_parents,
+                      removed_h1_a_controls: removed_h1_a_controls,
+                      removed_h1_a_control_parents: removed_h1_a_control_parents,
+                      removed_panel_hidden: removed_panel_hidden, pre_panel_ids: pre_panel_ids)
+      elsif (removed_hidden && !removed_hidden.empty?) || (removed_controls && !removed_controls.empty?)
+        rem = 0
+        removed_hidden&.each { |rn| rem += stripped_char_count(rn) }
+        removed_controls&.each { |rn| rem += stripped_char_count(rn) }
+        remove_hidden(Dom.char_count(@body.content) + rem, removed_controls, kept_hidden,
+                      removed_control_parents: removed_control_parents,
+                      removed_h1_a_controls: removed_h1_a_controls,
+                      removed_h1_a_control_parents: removed_h1_a_control_parents,
+                      removed_panel_hidden: removed_panel_hidden, pre_panel_ids: pre_panel_ids)
+      else
+        remove_hidden(nil, nil, kept_hidden,
+                      removed_panel_hidden: removed_panel_hidden, pre_panel_ids: pre_panel_ids)
+      end
+      remove_form_controls
+      flatten_deep_elements
+    end
+
+    def stripped_char_count(node)
+      strip_junk_for_char_count(node)
+      content = node.content
+      content.empty? ? 0 : Dom.char_count(content)
+    end
+
+    def classify_prescan_nodes(nodes, hidden: nil, hidden_tags: nil, hidden_codes: nil,
+                               landmarks: nil, check_ab: false, collect_early: false)
+      tag_info = FUSED_TAG_INFO
+      segments = nil
+      noscripts = nil
+      nodes.each do |node|
+        raw_nm = node.name
+        if (ti = tag_info[raw_nm])
+          nm = ti[0]
+          tc = ti[1]
+        else
+          nm = raw_nm
+          tc = nil
+        end
+        if collect_early && nm == "noscript"
+          (noscripts ||= []) << node
+          next
+        end
+
+        has_hid = node.key?("hidden")
+        if collect_early && has_hid && nm == "div" && (id = node["id"]) && id.start_with?("S:")
+          (segments ||= []) << node
+        end
+        if node["role"] == "main" ||
+           (check_ab && (ip = node["itemprop"]) && ip.include?("articleBody") && ip.split(Dom::HTML_WS).include?("articleBody"))
+          (landmarks ||= []) << node
+        end
+        next if tc == TAG_JUNK || tc == TAG_META
+
+        code = if has_hid
+                 "H"
+               elsif node["aria-hidden"] == "true"
+                 "A"
+               elsif (st = node["style"]) && st.match?(HIDDEN_STYLE)
+                 "S"
+               end
+        if code
+          (hidden ||= []) << node
+          (hidden_tags ||= []) << nm
+          (hidden_codes ||= []) << code
+        end
+      end
+      [segments, noscripts, hidden, hidden_tags, hidden_codes, landmarks]
+    end
+
     # Slots are found by id in a hash: an id put into a selector can break it
     # ("S:1']"). A slot inside a fallback removed for an earlier segment is gone.
     def place_streamed_segments
-      segments = @body.css("div[hidden][id^='S:']")
+      candidates = @body.css_impl("[id^='S:']")
+      return if candidates.empty?
+
+      segments = []
+      candidates.to_a.each { |node| segments << node if node.name == "div" && node.key?("hidden") }
       return if segments.empty?
 
+      place_streamed_segments_list(segments)
+    end
+
+    def place_streamed_segments_list(segments)
       slots = Hash.new { |hash, number| hash[number] = [] }
-      @body.css("template[id^='B:'], template[id^='P:']").each { |template| slots[template["id"][2..]] << template }
+      templates = @body.css("template[id^='B:'], template[id^='P:']")
+      @doc_numbered = true unless templates.empty?
+      templates.each { |template| slots[template["id"][2..]] << template }
       segments.each do |segment|
         slot = slots[segment["id"].delete_prefix("S:")].find { |template| template.ancestors.include?(@body) }
         next if slot.nil? || link_list?(segment)
 
         remove_fallback(slot) if slot["id"].start_with?("B:")
+        sp = slot.parent
+        if sp && %w[button video audio].include?(sp.name)
+          fast = sp.parent
+          while sp && %w[button video audio].include?(sp.name)
+            sp = sp.parent
+            if fast
+              fast = fast.parent
+              fast = fast.parent if fast
+              break if fast && fast == sp
+            end
+          end
+        end
         slot.replace(segment.children)
         segment.remove
+        @streamed_placed = true
+        (@streamed_parents ||= []) << sp if sp
       end
     end
 
@@ -182,15 +562,40 @@ module Nokodown
     # Lexbor keeps <noscript> content as text. Lazy loaders put the real <img>
     # there, and some apps (Discourse) put the whole page there for crawlers.
     def unwrap_noscript
-      @body.css("noscript").each do |noscript|
-        fragment = @body.document.fragment(noscript.content)
-        images = fragment.css("img")
-        if images.size == 1 && Dom.text(fragment).empty?
-          (lazy_copy(noscript, images.first) || noscript).replace(images.first)
-        elsif Dom.char_count(fragment.content) >= 300 && empty_without_noscript?
+      nodes = @body.css_impl("noscript")
+      return if nodes.empty?
+
+      unwrap_noscript_list(nodes.to_a)
+    end
+
+    def unwrap_noscript_list(noscripts, inserted_imgs = nil)
+      branch2 = false
+      noscripts.each do |noscript|
+        next unless noscript.parent
+
+        raw = noscript.content
+        has_img = raw.include?("<img") || raw.include?("<IMG") || raw.match?(/<img/i)
+        unless has_img
+          next if raw.bytesize < 300
+          next unless empty_without_noscript?
+        end
+
+        fragment = @body.document.fragment(raw)
+        if has_img
+          images = fragment.css_impl("img")
+          if images.size == 1 && Dom.text(fragment).empty?
+            img = images.first
+            (lazy_copy(noscript, img) || noscript).replace(img)
+            inserted_imgs << img if inserted_imgs
+            next
+          end
+        end
+        if Dom.char_count(fragment.content) >= 300 && empty_without_noscript?
           noscript.replace(fragment.children)
+          branch2 = true
         end
       end
+      branch2
     end
 
     def empty_without_noscript?
@@ -199,306 +604,17 @@ module Nokodown
     end
 
     def visible_char_count(root = @body)
-      invisible = root.css("script, style, noscript, template").sum { |node| Dom.char_count(node.content) }
+      inv_nodes = root.css("script, style, noscript, template")
+      @doc_numbered = true unless inv_nodes.empty?
+      invisible = inv_nodes.sum { |node| Dom.char_count(node.content) }
       Dom.char_count(root.content) - invisible
-    end
-
-    # The lazy copy sits just before the <noscript>, or just after it when it
-    # loads the same file. Otherwise both copies would be rendered.
-    def lazy_copy(noscript, image)
-      following = lone_image(noscript.next_element)
-      return following if following && same_source?(following, image)
-
-      lone_image(noscript.previous_element)
-    end
-
-    def lone_image(node)
-      return unless node
-      return node if node.name == "img"
-
-      images = node.css("img")
-      images.first if images.size == 1 && Dom.text(node).empty?
-    end
-
-    def same_source?(img, image)
-      src = image["src"].to_s.strip
-      !src.empty? && ["src", *LAZY_SRC].any? { |name| img[name].to_s.strip == src }
-    end
-
-    # Loaders mark their images with a "lazy" class or with nothing but the
-    # attribute, so the attributes win over any src: a spacer, a
-    # placeholder or a low-quality thumbnail. Amazon lists its sizes in
-    # data-a-dynamic-image, of which the largest wins after the
-    # high-resolution names. A lazy srcset gives its largest image, after
-    # the plain attributes.
-    def restore_lazy_image(img)
-      img.remove_attribute("src") if placeholder_src?(img)
-      marked = img["src"].to_s.strip.empty? || img["class"].to_s.downcase.include?("lazy")
-      source = lazy_source(img, HIGH_RES_SRC, marked: marked) || dynamic_image(img["data-a-dynamic-image"]) ||
-               lazy_source(img, marked ? OTHER_LAZY_SRC : OTHER_LAZY_ONLY_SRC, marked: marked) || lazy_srcset_source(img, marked)
-      img["src"] = source if source
-      restore_from_any_attribute(img) if marked && img["src"].to_s.strip.empty? && !img["srcset"]
-    end
-
-    # The largest of the image URLs mapped to [width, height].
-    def dynamic_image(value)
-      return unless value.to_s.lstrip.start_with?("{")
-
-      sizes = JSON.parse(value)
-      return unless sizes.is_a?(Hash)
-
-      urls = sizes.select { |url, _| lazy_candidate?(url.strip) && image_location?(url.strip) }
-      urls.max_by { |_, size| size.is_a?(Array) && size[0].is_a?(Numeric) && size[1].is_a?(Numeric) ? size[0] * size[1] : 0 }&.first&.strip
-    rescue JSON::ParserError
-      nil
-    end
-
-    # The first of the attributes that holds an image location, as opposed
-    # to "false", an ID, a fragment, a template, another scheme or a spacer
-    # file. On a marked image any path, file name or query counts, spaces
-    # and all, as a loader may serve images from any relative URL. Without
-    # a src to fall back on (none, or an empty one), so does a bare word
-    # ("portrait"), in attribute order. An unmarked image's src is replaced
-    # only by a path, a query or a file name.
-    def lazy_source(img, names, marked:)
-      names.map { |name| img[name].to_s.strip }.find { |value| lazy_location?(img, value, marked) }
-    end
-
-    # The largest image of a lazy srcset, judged as the plain attributes are.
-    def lazy_srcset_source(img, marked)
-      urls = LAZY_SRCSET.map { |name| Markdown::Image.largest_srcset(img[name].to_s.strip).to_s.strip }
-      urls.find { |url| lazy_location?(img, url, marked) }
-    end
-
-    def lazy_location?(img, value, marked)
-      return false unless lazy_candidate?(value)
-      return image_location?(value) unless marked
-      return !value.match?(NO_VALUE) if img["src"].to_s.strip.empty?
-
-      value.match?(%r{[/.?]})
-    end
-
-    def lazy_candidate?(value)
-      return false if value.empty? || value.start_with?("#") || value.match?(/[{}<>]/)
-      return false if value.match?(/\A[a-z][a-z\d+.-]*:/i) && !value.match?(%r{\Ahttps?://}i)
-
-      !value.match?(Markdown::Image::TRACKING)
-    end
-
-    # A path, a query or a file name with an extension, without spaces: not
-    # a word ("Facebook", "X (formerly Twitter)"), an ID or a number ("1.5").
-    def image_location?(value)
-      !value.match?(/\s/) && value.match?(%r{[/?]|\.[a-z][a-z\d]{1,4}(?:[?#]|\z)}i)
-    end
-
-    def restore_from_any_attribute(img)
-      img.attribute_nodes.each do |attribute|
-        next if %w[src srcset alt].include?(attribute.name)
-
-        value = attribute.value.to_s
-        if value.match?(IMAGE_SRCSET)
-          img["srcset"] = value
-        elsif value.match?(IMAGE_URL) && !value.include?(" ")
-          img["src"] = value
-        end
-      end
-    end
-
-    # Tiny base64 GIF/PNG stand-ins that a lazy loader swaps out, and
-    # spacer and placeholder files.
-    def placeholder_src?(img)
-      src = img["src"].to_s.strip
-      return src.match?(Markdown::Image::TRACKING) unless src.start_with?("data:")
-      return false if src.start_with?("data:image/svg+xml") && src.length > 200
-
-      src.length < 300 || img.attribute_nodes.any? { |a| a.name != "src" && a.value.to_s.match?(IMAGE_URL) }
-    end
-
-    # Every later step reads href, which may be missing or blank. A
-    # template placeholder ("{url}") is no target.
-    def restore_link_target(link)
-      target = LINK_TARGETS.lazy.map { |name| link[name].to_s.strip }.find { |value| !value.empty? }
-      link["href"] = target if target && !target.match?(/[{}]/)
-    end
-
-    # A player is kept as an empty element with the file it plays, for the
-    # renderer to link to. Muted videos are autoplaying backgrounds. One
-    # inside a link is a preview of the page it links to: its file is not
-    # content, but a thumbnail it holds for browsers without video stays in
-    # its place, inside the link. Fallback text only says the player failed.
-    # A hidden one goes with its thumbnail, which would otherwise lose the
-    # attributes that hide it. Only its own children are read: a search of
-    # each nested player's subtree would take quadratic time.
-    def keep_playable(media)
-      src = playable_source(media)
-      return media.remove if src.nil? || media.key?("muted")
-      return keep_thumbnails(media) unless standalone_player?(media)
-
-      media.children.remove
-      media["src"] = src
-    end
-
-    def keep_thumbnails(media)
-      return media.remove if hidden_player?(media)
-
-      media.replace(Nokolexbor::NodeSet.new(media.document, media.element_children.select { |child| %w[img picture].include?(child.name) }))
-    end
-
-    # Its src, or that of a <source> in it. Blob URLs exist only in the
-    # browser that made them.
-    def playable_source(media)
-      return media["src"].strip if playable?(media["src"])
-
-      source = media.element_children.find { |child| child.name == "source" && playable?(child["src"]) }
-      source && source["src"].strip
-    end
-
-    def playable?(src)
-      src = src.to_s.strip
-      !src.empty? && !src.match?(/\A(?:blob|data):/i)
-    end
-
-    # Not in a link, and within MAX_DEPTH levels of <body>: a deeper player
-    # would become plain text, and walking up from each player of a deep
-    # nest to the top would take quadratic time. One whose outer player was
-    # emptied first has no way up at all.
-    def standalone_player?(media)
-      node = media.parent
-      MAX_DEPTH.times do
-        return false if node.nil? || node.name == "a"
-        return true if node == @body
-
-        node = node.parent
-      end
-      false
-    end
-
-    def restore_picture_sources
-      @body.css("picture").each do |picture|
-        img = picture.at_css("img")
-        next if img.nil? || img["src"] || img["srcset"]
-
-        source = picture.css("source").find { |s| s["srcset"] || s["data-srcset"] }
-        img["srcset"] = source["srcset"] || source["data-srcset"] if source
-      end
-    end
-
-    def remove_hidden
-      total = Dom.char_count(@body.content)
-      @panel_ids = @body.css("[aria-controls]").to_a.flat_map { |control| control["aria-controls"].split }.to_set
-      @body.css(HIDDEN_CANDIDATES).to_a.each do |node|
-        next unless hidden?(node)
-        # A hidden wrapper around most of the page is an anti-flicker snippet
-        # or an open modal in the snapshot, not something readers cannot see.
-        next if total > 500 && Dom.char_count(node.content) > total * 0.3 && page_like?(node)
-
-        node.remove
-      end
-    end
-
-    def page_like?(node)
-      titles(node).size == titles(@body).size
-    end
-
-    # A site logo marked up as an <h1> is on every page, outside any wrapper.
-    def titles(root)
-      root.css("h1").reject { |h1| logo?(h1) }
-    end
-
-    def logo?(h1)
-      return true if Dom.ancestors_named(h1, "nav").any?
-      return !h1.at_css("img").nil? if Dom.text(h1).empty?
-
-      home = [*Dom.ancestors_named(h1, "a"), *h1.css("a")].find { |link| home_link?(link["href"].to_s.strip) }
-      home && Dom.text(h1).length <= Dom.text(home).length
-    end
-
-    def home_link?(href)
-      !href.empty? && href.match?(HOME_LINK)
-    end
-
-    def hidden?(node)
-      return !disclosure?(node) if node.key?("hidden") && node["hidden"] != "until-found"
-      return !node["class"].to_s.include?("fallback-image") && !closed_panel?(node) if node["aria-hidden"] == "true"
-      return !disclosure?(node) if node["style"].to_s.match?(HIDDEN_STYLE)
-
-      hidden_by_class?(node) && !disclosure?(node)
-    end
-
-    # As hidden? judges it, without the panels and page wrappers a player
-    # never is.
-    def hidden_player?(media)
-      return true if media.key?("hidden") && media["hidden"] != "until-found"
-      return !media["class"].to_s.include?("fallback-image") if media["aria-hidden"] == "true"
-
-      media["style"].to_s.match?(HIDDEN_STYLE) || hidden_by_class?(media)
-    end
-
-    def hidden_by_class?(node)
-      classes = node["class"].to_s.split
-      return false if classes.any? { |c| c.match?(RESPONSIVE_SHOW) }
-
-      classes.any? { |c| HIDDEN_CLASSES.include?(c) } ||
-        (classes.any? { |c| FORM_MESSAGES.include?(c) } && !node["style"].to_s.match?(SHOWN_STYLE))
-    end
-
-    def disclosure?(node)
-      node["role"] == "tabpanel" || Dom.signature(node).match?(Patterns::DISCLOSURE) || accordion_panel?(node)
-    end
-
-    def accordion_panel?(node)
-      @panel_ids.include?(node["id"]) && (node.key?("aria-labelledby") || node["role"] == "region")
-    end
-
-    # Accordions and tabs mark closed panels aria-hidden, but icons and the
-    # full text behind "read more" are aria-hidden too, so a panel only counts
-    # when a control on the page opens it or a tab labels it.
-    def closed_panel?(node)
-      disclosure?(node) && (node.key?("aria-labelledby") || @panel_ids.include?(node["id"]))
-    end
-
-    def remove_form_controls
-      return remove_inputs if @full
-
-      @body.css("form").each { |form| form.remove if utility_form?(form) }
-      @body.css("input").each { |input| input.remove unless task_checkbox?(input) }
-      @body.css("button").each { |button| disclosure_button?(button) ? button.replace(button.children) : button.remove }
-      @body.css("label").each { |label| label.remove if label["for"] || Dom.ancestors_named(label, "form").any? }
-      @body.css("form").each { |form| form.remove if leftover_form?(form) }
-    end
-
-    # Converting the whole page keeps the text of forms, buttons and labels.
-    def remove_inputs
-      @body.css("input").each { |input| input.remove unless task_checkbox?(input) }
-      @body.css("button").each { |button| button.replace(button.children) }
-    end
-
-    # Only a prompt such as "Search:" is left once the controls are gone.
-    def leftover_form?(form)
-      text = Dom.text(form)
-      text.length < 30 && !text.match?(/\d/) && form.at_css("img").nil?
-    end
-
-    def task_checkbox?(input)
-      input["type"].to_s.casecmp?("checkbox") && input.parent&.name == "li"
-    end
-
-    # Search boxes, sign-ups and logins. Forms that wrap real content (ASP.NET
-    # pages, product option pickers) are left alone.
-    def utility_form?(form)
-      return false if Dom.char_count(form.content) >= 300
-
-      form["role"] == "search" ||
-        form.css("input").any? { |i| %w[search email password].include?(i["type"].to_s.downcase) } ||
-        form["action"].to_s.match?(/search|subscribe|newsletter|login|sign-?in|sign-?up/i) ||
-        Dom.signature(form).match?(Patterns::NOISE)
     end
 
     # Runs last, so the text kept is only what would have been rendered, the
     # content of <noscript> included.
     def flatten_deep_elements
       @body.xpath(".#{'/*' * MAX_DEPTH}[*]").each do |node|
-        text = @body.document.create_text_node(flat_text(node))
+        text = @body.document.create_text_node(text_at(node))
         node.children.remove
         text_wrappers(node).reverse_each { |name| text = wrap(name, text) }
         node.add_child(text)
@@ -507,7 +623,7 @@ module Nokodown
 
     # Text of every descendant, without recursion. Block boundaries and <br>
     # become line breaks, so words stay apart; <pre> keeps them as lines.
-    def flat_text(node)
+    def text_at(node)
       text = +""
       pending = node.children.to_a.reverse
       until pending.empty?
@@ -544,12 +660,5 @@ module Nokodown
       element
     end
 
-    # Accordion triggers usually carry the question text of an FAQ.
-    def disclosure_button?(button)
-      parent = button.parent
-      return false unless button.key?("aria-expanded") || button.key?("aria-controls") || (parent && Dom.heading?(parent))
-
-      Dom.text(button).split.size >= 3
-    end
   end
 end

@@ -8,12 +8,14 @@ module Nokodown
     # accessibility (and Readability copies).
     def data_table?(table)
       return false if table["role"] == "presentation" || table["datatable"] == "0"
-      return true if table["summary"].to_s.strip != ""
 
-      caption = table.at_css("caption")
+      summary = table["summary"]
+      return true if summary && !summary.strip.empty?
+
+      caption = table.at_css_impl("caption")
       return true if caption && !caption.content.strip.empty?
-      return true if table.at_css("col, colgroup, tfoot, thead, th")
-      return false if table.at_css("table")
+      return true if table.at_css_impl("col, colgroup, tfoot, thead, th")
+      return false if table.at_css_impl("table")
 
       rows, columns = size(table)
       return false if rows == 1 || columns == 1 || sparse?(table)
@@ -25,22 +27,31 @@ module Nokodown
     # Headerless grids with many blank cells (spacers, indentation) are layout,
     # however many rows they have. Hacker News is the canonical example.
     def sparse?(table)
-      cells = table.css("td")
-      cells.count { |cell| blank?(cell) } > cells.size * 0.3
+      cells = table.css_impl("td").to_a
+      blank = 0
+      limit = cells.size * 0.3
+      cells.each do |cell|
+        if blank?(cell)
+          blank += 1
+          return true if blank > limit
+        end
+      end
+      false
     end
 
     # No text, image or player.
     def blank?(cell)
-      cell.content.strip.empty? && cell.at_css("img, video, audio").nil?
+      raw = cell.content
+      (Markdown::Text.ascii_blank?(raw) || raw.strip.empty?) && cell.at_css_impl("img, video, audio").nil?
     end
 
     def size(table)
       rows = 0
       columns = 0
-      table.css("tr").each do |tr|
+      table.css_impl("tr").to_a.each do |tr|
         rowspan = tr["rowspan"].to_i
         rows += rowspan.positive? ? rowspan : 1
-        cells = tr.css("td").sum do |td|
+        cells = tr.css_impl("td").to_a.sum do |td|
           colspan = td["colspan"].to_i
           colspan.positive? ? colspan : 1
         end
@@ -50,17 +61,33 @@ module Nokodown
     end
 
     def rows(table)
-      table.element_children.flat_map do |child|
-        case child.name
-        when "tr" then [child]
-        when "thead", "tbody", "tfoot" then child.element_children.select { |row| row.name == "tr" }
-        else []
+      out = []
+      child = table.first_element_child
+      while child
+        nm = child.name
+        if nm == "tr"
+          out << child
+        elsif nm == "thead" || nm == "tbody" || nm == "tfoot"
+          row = child.first_element_child
+          while row
+            out << row if row.name == "tr"
+            row = row.next_element
+          end
         end
+        child = child.next_element
       end
+      out
     end
 
     def cells(row)
-      row.element_children.select { |cell| cell.name == "td" || cell.name == "th" }
+      out = []
+      cell = row.first_element_child
+      while cell
+        nm = cell.name
+        out << cell if nm == "td" || nm == "th"
+        cell = cell.next_element
+      end
+      out
     end
   end
 end

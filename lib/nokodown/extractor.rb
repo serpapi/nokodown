@@ -26,15 +26,16 @@ module Nokodown
     end
 
     def call
-      return result([], {}, :none) if Charset.binary?(@html.to_s)
+      html = Charset.prepare_utf8(@html.to_s)
+      return result([], {}, :none) if html.nil?
 
-      Dom.caching_signatures { extract }
+      Dom.caching_signatures { extract(html) }
     end
 
     private
 
-    def extract
-      doc = Nokolexbor::HTML(Charset.utf8(@html.to_s))
+    def extract(html)
+      doc = Nokolexbor::HTML(html)
       metadata = Metadata.new(doc, @url).to_h
       urls = UrlResolver.new(@url, doc.at_css("base[href]")&.[]("href"))
       body = doc.at_css("body")

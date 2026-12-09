@@ -78,8 +78,8 @@ module Nokodown
       #{WORD_START}pr-(?:review|rd|snippet)|reviews-?io|#{WORD_START}junip-|spr-review|rvw-|#{WORD_START}ruk_
     /x.freeze
 
-    # Cheap first pass: most elements match none of the patterns below.
-    PAGE_FURNITURE = Regexp.union(CHROME, NOISE)
+    PAGE_FURNITURE = Regexp.union(CHROME, NOISE).freeze
+
 
     # Onigmo tries the branches of an alternation one at a time, so a word
     # list matches faster once branches share their prefixes: "pag|print"
@@ -101,14 +101,22 @@ module Nokodown
     # Every name the furniture patterns match holds one of these words, and
     # most class names hold none, so checking them first skips the slow
     # patterns for most names. A new furniture name needs its word here.
-    FURNITURE_HINT = word_hint(%w[
-      nav menu bar masthead crumb pag skip print toc table colophon copyright rail footer
-      cookie consent gdpr ccpa onetrust didomi usercentrics newsletter subscribe sign opt log
-      ad dfp doubleclick taboola outbrain revcontent zergnet sponsor promoted shar social follow
-      pop modal interstitial canvas flyout tooltip toast drawer editsection feedback helpful
-      intercom chat discl postprofile poster author message user related recommend recirc read
-      stories like search
+    FURNITURE_HINT_WORDS = word_hint(%w[
+      nav menubar mega-menu megamenu toolbar top-bar topbar snackbar sidebar masthead crumb pager pagination
+      skip noprint no-print print-none toc table-of tableof colophon copyright rail footer
+      cookie consent gdpr ccpa onetrust didomi usercentrics newsletter subscribe sign-up signup
+      sign-in signin opt-in optin log-in login advert adsbygoogle adsense dfp gpt-ad doubleclick
+      taboola outbrain revcontent zergnet sponsor promoted share sharing addthis social follow-us
+      followus popup pop-up modal interstitial offcanvas off-canvas flyout tooltip popover toast
+      drawer editsection feedback helpful intercom livechat chat-widget chatwidget signature disclaimer
+      disclosure postprofile poster-info posterinfo author-pane authorpane message-user
+      user-info userinfo user-details userdetails user-extras userextras user-stats userstats
+      related recommend recirc read-next readnext more-stories morestories may-like maylike
+      also-like alsolike search-form searchform search-box searchbox search-bar searchbar
     ])
+    # "ad" hits many unrelated words ("head", "pad", "read"), so check its boundary first.
+    AD_WORD_HINT = /#{WORD_START}ad/.freeze
+    FURNITURE_HINT = Regexp.union(FURNITURE_HINT_WORDS, AD_WORD_HINT).freeze
 
     # The same for SECONDARY.
     SECONDARY_HINT = word_hint(%w[comment disqus respond repl popular trending most author rss tag])
@@ -116,7 +124,7 @@ module Nokodown
     # HEADER and MENU only match a name holding one of these words, which
     # most names do not, so checking for the word first skips the pattern.
     def self.site_header?(value)
-      (value.include?("header") || value.include?("masthead")) && value.match?(HEADER)
+      (value.include?("header") && value.match?(HEADER)) || value.include?("masthead")
     end
 
     def self.menu?(value)
@@ -124,11 +132,15 @@ module Nokodown
     end
 
     def self.furniture?(value)
-      value.match?(FURNITURE_HINT) && value.match?(PAGE_FURNITURE)
+      value.ascii_only? ? value.match?(FURNITURE_MATCH_ASCII) : value.match?(FURNITURE_MATCH)
     end
 
     def self.secondary?(value)
-      value.match?(SECONDARY_HINT) && value.match?(SECONDARY)
+      if value.ascii_only?
+        might_be_secondary_raw?(value) && value.match?(SECONDARY_MATCH_ASCII)
+      else
+        value.match?(SECONDARY_MATCH)
+      end
     end
 
     # Furniture named after where it sits. A section may be named after the
@@ -144,13 +156,39 @@ module Nokodown
     HEADER = /(?<![\w-])(?:(?:site|global|main|top|page|app|l|c|o|g)-?)?header(?:-(?:wrapper|container|inner|main|top|bar|nav))?(?![\w-])|masthead/.freeze
 
     # Collapsed regions that still hold content: accordions, tab panels, FAQs.
-    DISCLOSURE = /accordion|collaps|tab-?pane|tab-?panel|tab-?content|faq|answer|expand|disclosure/.freeze
+    DISCLOSURE = /
+      (?>
+        q(?<=faq)|
+        w(?<=answ)er|
+        x(?<=ex)pand|
+        p(?:(?<=collap)s|(?:(?<=tab-p)|(?<=tabp))ane)|
+        c(?:(?<=ac)cordion|(?:(?<=tab-c)|(?<=tabc))ontent|(?<=disc)losure)
+      )
+    /x.freeze
 
     # Readability's class weighting regexes.
-    POSITIVE = /article|body|content|entry|hentry|h-entry|main|page|pagination|post|text|blog|story/.freeze
+    POSITIVE = /
+      (?>
+        x(?<=tex)t|
+        y(?:(?<=entry)|(?<=story))|
+        b(?:ody|log)|
+        m(?:ain)|
+        p(?:ag(?:e|ination)|ost)|
+        c(?:le(?<=article)|ontent)
+      )
+    /x.freeze
+
     NEGATIVE = /
-      -ad-|hidden|(?<!\S)hid(?!\S)|banner|combx|comment|com-|contact|footer|gdpr|masthead|
-      media|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget
+      (?>
+        f(?:ooter)|
+        b(?:anner|x(?<=combx)|rain(?<=outbrain)|ox(?<=shoutbox)|ar(?<=sidebar))|
+        g(?:dpr|s(?<=tags)|et(?<=widget))|
+        p(?:romo|er(?<=skyscraper)|onsor(?<=sponsor)|ping(?<=shopping))|
+        h(?:id(?:den|(?<!\Shid)(?!\S))|ead(?<=masthead)|are(?<=share))|
+        m(?:ment(?<=comment)|-(?<=com-)|edia|eta)|
+        d(?:-(?<=-ad-)|(?<=related))|
+        c(?:ontact|roll(?<=scroll))
+      )
     /x.freeze
 
     # Class tokens where "hidden" or "scroll" names a CSS value or a widget
@@ -159,8 +197,12 @@ module Nokodown
     # this is used. Bare "hidden", as in "hidden md:block", is not one: it marks
     # a responsive duplicate.
     UTILITY_CLASS = /
-      \A-?(?:overflow|overscroll|scroll|snap)(?:-[\w.\[\]]+)*\z|.-+hidden\z|
-      scroll-(?:m[trblxy]?|p[trblxy]?|margin|padding)(?![a-z])
+      (?>
+        v(?:(?<=\Aov)|(?<=\A-ov))er(?:flow|scroll)(?:-[\w.\[\]]+)*\z|
+        h(?<=.-h)idden\z|
+        s(?:(?:(?<=\As)|(?<=\A-s))(?:croll|nap)(?:-[\w.\[\]]+)*\z|
+          croll-(?:m[trblxy]?|p[trblxy]?|margin|padding)(?![a-z]))
+      )
     /x.freeze
 
     CHROME_ROLES = Set.new(%w[
@@ -170,7 +212,18 @@ module Nokodown
 
     CHROME_ITEMTYPES = %r{schema\.org/(?:WPHeader|WPFooter|WPSideBar|WPAdBlock|SiteNavigationElement)}.freeze
 
-    ARIA_LABEL = /breadcrumb|pagination|share|social|advert|cookie|newsletter|navigation|\bmenu\b|footer|related/i.freeze
+    ARIA_LABEL = /
+      (?>
+        w(?<=new)sletter|
+        v(?:(?<=adv)ert|(?<=nav)igation)|
+        f(?:ooter)|
+        g(?<=pag)ination|
+        u(?<=\bmenu)\b|
+        h(?<=sh)are|
+        c(?:(?<=breadc)rumb|ookie|(?<=soc)ial)|
+        d(?<=related)
+      )
+    /xi.freeze
 
     # Labels that mark a block as an ad wherever they stand. Not "Ad", "Ads"
     # or "Advert", which can also be a name: Ad is a Dutch first name.
@@ -181,20 +234,33 @@ module Nokodown
 
     # Whole-text matches for short blocks and links that carry no content.
     BOILERPLATE_TEXT = /
-      \A(?:
-        #{AD_LABEL}|advert|ads?|
-        skip\sto\s(?:main\s)?(?:content|navigation)|jump\sto\s(?:main\s)?content|
-        share(?:\sthis)?(?:\s(?:article|story|post|page))?|share\son\s\w+|tweet(?:\sthis)?|pin\sit|
-        email(?:\sthis)?|print(?:\sthis)?(?:\s(?:article|page))?|
-        loading|loading(?:\s[\p{L}]+){1,2}(?=\s*(?:…|\.{3}))|back\sto\stop|scroll\sto\stop|copy\slink|link\scopied|copied|
-        (?:read|view|see|show|load)\s(?:more|less)|continue\sreading|click\sto\sexpand|
-        (?:hide|show|toggle)\scaption|enlarge\sthis\simage|
-        (?:image|photo|picture|slide)\s\d+\s(?:of|\/)\s\d+|\d*\s?comments?|
-        (?:this\s\w+\srequires|please\senable|you\sneed\sto\senable)\sjavascript.*|
-        permalink|link\sto\sthis\s(?:heading|section)|direct\slink\sto\sthis\s(?:heading|section)|
-        add\sto\s(?:cart|bag|basket|wish\s?list|favou?rites|compare)|quick\s(?:shop|view|add)|
-        (?:choose|select|more|view)\soptions|compare\sproducts?(?:\s\(\d+\))?|filter\s(?:&|and)\ssort|sort\sby
-      )[\s.:!…»›→>]*\z
+      (?>\A(?:
+        a(?:d(?:vert(?:is(?:ement|ing))?|s?)|nzeige|dd\sto\s(?:cart|bag|basket|wish\s?list|favou?rites|compare))|
+        b(?:ack\sto\stop)|
+        c(?:lick\sto\sexpand|o(?:ntinue\sreading|py\slink|pied|mpare\sproducts?(?:\s\(\d+\))?)|hoose\soptions|omments?)|
+        d(?:irect\slink\sto\sthis\s(?:heading|section))|
+        e(?:mail(?:\sthis)?|nlarge\sthis\simage)|
+        f(?:ilter\s(?:&|and)\ssort)|
+        h(?:ide\scaption)|
+        i(?:mage\s\d+\s(?:of|\/)\s\d+)|
+        j(?:ump\sto\s(?:main\s)?content)|
+        l(?:oad(?:ing(?:\s[\p{L}]+){1,2}(?=\s*(?:…|\.{3}))|ing|\s(?:more|less))|
+          ink\s(?:copied|to\sthis\s(?:heading|section)))|
+        m(?:ore\soptions)|
+        p(?:aid\scontent|ermalink|hoto\s\d+\s(?:of|\/)\s\d+|icture\s\d+\s(?:of|\/)\s\d+|in\sit|
+          lease\senable\sjavascript.*|rint(?:\sthis)?(?:\s(?:article|page))?|ub(?:licit[eé]|licidad|blicit[aà]))|
+        q(?:uick\s(?:shop|view|add))|
+        r(?:ead\s(?:more|less))|
+        s(?:croll\sto\stop|e(?:e\s(?:more|less)|lect\soptions)|
+          h(?:are(?:\son\s\w+|(?:\sthis)?(?:\s(?:article|story|post|page))?)|ow\s(?:more|less|caption))|
+          kip\sto\s(?:main\s)?(?:content|navigation)|lide\s\d+\s(?:of|\/)\s\d+|ort\sby|ponsored(?:\scontent)?)|
+        t(?:his\s\w+\srequires\sjavascript.*|oggle\scaption|weet(?:\sthis)?)|
+        v(?:iew\s(?:more|less|options))|
+        w(?:erbung)|
+        y(?:ou\sneed\sto\senable\sjavascript.*)|
+        \d+\s?comments?|\scomments?|
+        реклама|广告
+      )[\s.:!…»›→>]*\z)
     /xi.freeze
 
     # Labels that introduce a box of links to other stories.
@@ -232,10 +298,19 @@ module Nokodown
     end
 
     NOISE_HEADING = /
-      \A(?:related(?:\s\w+)?|share(?:\sthis)?(?:\s\w+)?|comments?|leave\sa\s(?:comment|reply)|
-      advertisement|newsletter|follow\sus|subscribe(?:\s\w+)?|popular(?:\s\w+)?|trending(?:\s\w+)?|
-      recommended(?:\s\w+)?|more\sfrom\s.+|you\smay\salso\slike|you\smight\salso\slike|read\snext|
-      read\smore|tags|categories|about\sthe\sauthor|sign\sup.*|most\s(?:read|popular|viewed))[\s:]*\z
+      (?>\A(?:
+        a(?:dvertisement|bout\sthe\sauthor)|
+        c(?:omments?|ategories)|
+        f(?:ollow\sus)|
+        l(?:eave\sa\s(?:comment|reply))|
+        m(?:ore\sfrom\s.+|ost\s(?:read|popular|viewed))|
+        n(?:ewsletter)|
+        p(?:opular(?:\s\w+)?)|
+        r(?:e(?:lated(?:\s\w+)?|commended(?:\s\w+)?)|ead\s(?:next|more))|
+        s(?:hare(?:\sthis)?(?:\s\w+)?|ubscribe(?:\s\w+)?|ign\sup.*)|
+        t(?:rending(?:\s\w+)?|ags)|
+        y(?:ou\sm(?:ay|ight)\salso\slike)
+      )[\s:]*\z)
     /xi.freeze
   end
 end
