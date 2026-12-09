@@ -36,12 +36,13 @@ module Nokodown
 
     def extract(html)
       doc = Nokolexbor::HTML(html)
-      metadata = Metadata.new(doc, @url).to_h
-      urls = UrlResolver.new(@url, doc.at_css("base[href]")&.[]("href"))
-      body = doc.at_css("body")
+      meta_reader = Metadata.new(doc, @url, prescan_body: @main_content)
+      metadata = meta_reader.to_h
+      urls = UrlResolver.new(@url, meta_reader.base_href)
+      body = meta_reader.body_node
       return result([], metadata, :none) if body.nil?
 
-      product_page = @main_content && ProductReviews.product_page?(doc, metadata[:page_type])
+      product_page = @main_content && meta_reader.product_page?(metadata[:page_type])
       Preprocessor.new(body, full: !@main_content).call
       nodes, mode = select_content(body, metadata[:page_type], product_page, urls)
       if mode == :full
