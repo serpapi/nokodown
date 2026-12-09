@@ -2,7 +2,7 @@
 
 module Nokodown
   module Markdown
-    RenderedImage = Struct.new(:url, :redundant, :targets)
+    RenderedImage = Struct.new(:url, :redundant, :targets, :count)
 
     # Renders a run of inline nodes (text, emphasis, code, links, images) to
     # one string. Line breaks from <br> are kept as "\n".
@@ -47,18 +47,17 @@ module Nokodown
       ATTACHED = /[\p{L}\p{N})\]]\z/.freeze
       WORD_START = /\A[\p{L}\p{N}]/.freeze
       WORD_END = /[\p{L}\p{N}]\z/.freeze
+      # ASCII characters that could behave differently when concatenated across
+      # multiple text children vs rendered child-by-child.
+      LEAF_UNSAFE = /[\\`*_\]<!@]/.freeze
+      ASCII_LEAF_SPECIAL = /[\t\n\r\f\v\\`*_\]<!@]|  /.freeze
 
       # Absolute URL worth linking to, or nil for in-page anchors, links to
       # the page itself, scripts, phone numbers and files on the author's
       # computer. A player may play the page itself or a local file: its
       # link is all that names it.
       def self.link_url(href, urls, player: false)
-        href = UrlResolver.normalize(href)
-        return if href.empty? || href.start_with?("#") || href.match?(UNSAFE_SCHEME)
-        return if !player && href.match?(FILE_SCHEME)
-
-        url = urls.resolve(href)
-        url unless url.nil? || urls.same_page?(url) || (!player && urls.current_page?(href))
+        urls.link_url(href, player: player)
       end
 
       # redundant_images: RedundantImages#call.
@@ -67,33 +66,173 @@ module Nokodown
         @images = images
         @links = links
         @redundant_images = redundant_images
+        @redundant_has_str = !redundant_images.empty? && redundant_images.each_key.any? { |k| !k.is_a?(Integer) }
         @rendered_images = {}
         @emphasis = Hash.new(0)
         @in_heading = false
         @in_link = false
         @link_images = nil
+        @f_names = nil
+        @f_sub_end = nil
+        @f_removed = nil
+        @f_nodes = nil
+        @f_chars = nil
+        @f_classes = nil
+        @f_has_tmpl = false
+        @f_lazy_keys = false
+      end
+
+      def use_stats(stats)
+        @f_nodes = stats.nodes
+        @f_names = stats.names_arr
+        @f_chars = stats.chars_arr
+        @f_classes = stats.classes_arr
+        @f_sub_end = stats.subtree_end
+        @f_removed = stats.removed_arr
+        @f_has_tmpl = stats.has_template
+        @f_lazy_keys = stats.lazy_keys
       end
 
       # Markup of every image written, for Cleanup to drop redundant images
       # and repeats.
-      attr_reader :rendered_images
+      attr_reader :rendered_images, :backslash_fence
 
       # Notes whether the text ends with code that ends with a backslash, for
       # the element around it (see #append).
       def render(nodes, heading: false)
+        return render_one(nodes[0], heading: heading) if nodes.size == 1
+
         outer = @in_heading
         @in_heading ||= heading
-        out = +""
+        out = nil
         backslash_fence = false
-        nodes.each do |node|
-          piece = node_text(node)
-          next if piece.empty?
-
-          append(out, piece, backslash_fence)
-          backslash_fence = @backslash_fence
+        i = 0
+        len = nodes.size
+        while i < len
+          piece = node_text(nodes[i])
+          unless piece.empty?
+            if out.nil?
+              out = piece.frozen? ? +piece : piece
+            else
+              append(out, piece, backslash_fence)
+            end
+            backslash_fence = @backslash_fence
+          end
+          i += 1
         end
         @backslash_fence = backslash_fence
-        out
+        out || +""
+      ensure
+        @in_heading = outer
+      end
+
+      def render_children(parent, heading = false, idx = nil)
+        if idx
+          se = @f_sub_end[idx]
+          return leaf_render_text(parent) if se == idx
+
+          if heading && !@f_has_tmpl
+            f_sub_end = @f_sub_end
+            f_rem = @f_removed
+            k = idx + 1
+            k = f_sub_end[k] + 1 while k <= se && f_rem && f_rem[k]
+            if k <= se
+              nxt = f_sub_end[k] + 1
+              nxt = f_sub_end[nxt] + 1 while nxt <= se && f_rem && f_rem[nxt]
+              if nxt > se && (@f_chars[k] || 0) == (@f_chars[idx] || 0)
+                return render_single_element(k, @f_nodes[k], true)
+              end
+            end
+          end
+        end
+
+        child = parent.child
+        if child.nil?
+          @backslash_fence = false
+          return +""
+        end
+        sib = child.next_sibling
+        if sib.nil?
+          type = child.type
+          if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
+            @backslash_fence = false
+            return Text.render_text!(child.content)
+          end
+          if idx && type == Stats::ELEMENT_NODE
+            f_sub_end = @f_sub_end
+            f_rem = @f_removed
+            k = idx + 1
+            k = f_sub_end[k] + 1 while k <= se && f_rem && f_rem[k]
+            return render_single_element(k, child, heading)
+          end
+          if type != Stats::ELEMENT_NODE
+            @backslash_fence = false
+            return +""
+          end
+        end
+        render_children_nonempty(child, heading, sib, idx, se)
+      end
+
+      def element_piece(node, name, idx = nil)
+        @backslash_fence = false
+        case name
+        when "a" then link(node, idx)
+        when "span" then render_children(node, false, idx)
+        when "strong", "b" then emphasis(node, "**", idx)
+        when "em", "i" then emphasis(node, "*", idx)
+        when "br" then "\n"
+        when "img" then image(node, idx)
+        when "code", "kbd", "samp", "tt" then code_span(node)
+        when "del", "s", "strike" then emphasis(node, "~~", idx)
+        when "sup", "sub" then script(node, idx)
+        when "wbr" then ""
+        when "video", "audio" then media(node)
+        when "q" then "\"#{render_children(node, false, idx)}\""
+        when "math" then math(node)
+        when "input" then node.key?("checked") ? "[x] " : "[ ] "
+        else
+          text = render_children(node, false, idx)
+          Dom::BLOCK.include?(name) ? " #{text} " : text
+        end
+      end
+
+      def leaf_render_text(node)
+        raw = node.content
+        if raw.empty?
+          @backslash_fence = false
+          return raw
+        end
+        if raw.ascii_only?
+          unless raw.match?(ASCII_LEAF_SPECIAL)
+            @backslash_fence = false
+            return raw
+          end
+          unless raw.match?(LEAF_UNSAFE)
+            @backslash_fence = false
+            raw.tr!(Dom::ASCII_SPACES, " ")
+            raw.squeeze!(" ")
+            return raw
+          end
+        elsif !raw.match?(LEAF_UNSAFE)
+          @backslash_fence = false
+          return Text.collapse!(raw)
+        end
+        child = node.child
+        if child && child.next_sibling.nil?
+          type = child.type
+          if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
+            @backslash_fence = false
+            return Text.render_text!(child.content)
+          end
+        end
+        render_children(node)
+      end
+
+      def render_single_element(k, child, heading)
+        outer = @in_heading
+        @in_heading ||= heading
+        piece = element_piece(child, @f_names[k], k)
+        piece.frozen? ? +piece : piece
       ensure
         @in_heading = outer
       end
@@ -101,8 +240,6 @@ module Nokodown
       def link_url(href, player: false)
         Inline.link_url(href, @urls, player: player)
       end
-
-      private
 
       # Pieces written side by side must not join into Markdown that neither
       # holds: a code span's closing fence and a backtick after it would read
@@ -115,23 +252,182 @@ module Nokodown
       # which "<" and ">" around it mean to link. The string is changed only
       # at its end, in bytes, so a long non-ASCII run is not rescanned.
       def append(out, piece, backslash_fence)
-        if piece.start_with?("`") && out.end_with?("`") && (backslash_fence || unescaped?(out, out.bytesize - 1))
-          out << " "
-        elsif joins_markup?(out, piece) && unescaped?(out, out.bytesize - 1)
-          escape_from(out, out.bytesize - 1)
+        last = out.getbyte(-1)
+        if last == BACKTICK
+          out << " " if piece.getbyte(0) == BACKTICK && (backslash_fence || unescaped?(out, out.bytesize - 1))
+        elsif last == LESS_THAN
+          if piece.match?(Text::AUTOLINK_AFTER) && !piece.match?(WEB_URL) && unescaped?(out, out.bytesize - 1)
+            escape_from(out, out.bytesize - 1)
+          end
+        elsif last == 33
+          escape_from(out, out.bytesize - 1) if piece.getbyte(0) == 91 && unescaped?(out, out.bytesize - 1)
+        elsif last == 93
+          escape_from(out, out.bytesize - 1) if piece.getbyte(0) == 40 && unescaped?(out, out.bytesize - 1)
         end
         escape_email_opener(out) if piece.include?("@") && piece.match?(Text::EMAIL_END)
         out << piece
       end
 
-      def joins_markup?(out, piece)
-        if out.end_with?("<")
-          piece.match?(Text::AUTOLINK_AFTER) && !piece.match?(WEB_URL)
-        elsif out.end_with?("!")
-          piece.start_with?("[")
-        else
-          out.end_with?("]") && piece.start_with?("(")
+      private
+
+      def render_one(node, heading: false)
+        outer = @in_heading
+        @in_heading ||= heading
+        piece = node_text(node)
+        piece.frozen? ? +piece : piece
+      ensure
+        @in_heading = outer
+      end
+
+      def render_children_nonempty(child, heading, first_sib = false, idx = nil, se = nil)
+        outer = @in_heading
+        @in_heading ||= heading
+        if idx
+          f_names = @f_names
+          f_sub_end = @f_sub_end
+          f_rem = @f_removed
+          next_k = idx + 1
         end
+
+        out = nil
+        backslash_fence = false
+        use_first_sib = first_sib != false
+        while child
+          type = child.type
+          if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
+            @backslash_fence = false
+            piece = Text.render_text!(child.content)
+          elsif type == Stats::ELEMENT_NODE
+            if idx
+              next_k = f_sub_end[next_k] + 1 while next_k <= se && f_rem && f_rem[next_k]
+              cur_k = next_k
+              next_k = f_sub_end[cur_k] + 1
+              piece = element_piece(child, f_names[cur_k], cur_k)
+            else
+              piece = element_piece(child, child.name)
+            end
+          else
+            piece = ""
+          end
+          unless piece.empty?
+            if out.nil?
+              out = piece.frozen? ? +piece : piece
+            else
+              append(out, piece, backslash_fence)
+            end
+            backslash_fence = @backslash_fence
+          end
+          if use_first_sib
+            child = first_sib
+            use_first_sib = false
+          else
+            child = child.next_sibling
+          end
+        end
+        @backslash_fence = backslash_fence
+        out || +""
+      ensure
+        @in_heading = outer
+      end
+
+      def wrap_emphasis(content, marker)
+        b0 = content.getbyte(0)
+        return content if b0.nil?
+
+        blast = content.getbyte(-1)
+        if b0 > 32 && b0 < 128 && blast > 32 && blast < 128
+          has_alnum = (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || (b0 >= 48 && b0 <= 57)
+          return content unless has_alnum || !content.match?(/\A[^\p{L}\p{N}]*\z/)
+
+          return "#{marker}#{content}#{marker}"
+        end
+
+        if content.ascii_only?
+          len = content.bytesize
+          s = 0
+          s += 1 while s < len && ((b = content.getbyte(s)) == 32 || (b >= 9 && b <= 13))
+          return content if s == len
+
+          e = len
+          e -= 1 while e > s && ((b = content.getbyte(e - 1)) == 32 || (b >= 9 && b <= 13))
+          if content.getbyte(s) != 0 && content.getbyte(e - 1) != 0
+            core = content.byteslice(s, e - s)
+            cb0 = core.getbyte(0)
+            has_alnum = (cb0 >= 65 && cb0 <= 90) || (cb0 >= 97 && cb0 <= 122) || (cb0 >= 48 && cb0 <= 57)
+            return content unless has_alnum || !core.match?(/\A[^\p{L}\p{N}]*\z/)
+
+            lead = s.zero? ? "" : content.byteslice(0, s)
+            trail = e == len ? "" : content.byteslice(e, len - e)
+            return "#{lead}#{marker}#{core}#{marker}#{trail}"
+          end
+        end
+
+        core = content.strip
+        return content if core.empty? || core.match?(/\A[^\p{L}\p{N}]*\z/)
+
+        "#{content[/\A\s*/]}#{marker}#{core}#{marker}#{content[/\s*\z/]}"
+      end
+
+      def format_link(node, content, images)
+        b0 = content.getbyte(0)
+        if b0.nil?
+          leading = ""
+          trailing = ""
+          text = content
+        else
+          blast = content.getbyte(-1)
+          if b0 > 32 && b0 < 128 && blast > 32 && blast < 128
+            leading = ""
+            trailing = ""
+            text = content.include?("\n") || content.include?("  ") ? Text.single_line!(content) : content
+          else
+            if content.ascii_only?
+              leading = b0 == 32 || (b0 >= 9 && b0 <= 13) ? " " : ""
+              trailing = blast == 32 || (blast >= 9 && blast <= 13) ? " " : ""
+            else
+              leading = content.match?(/\A\s/) ? " " : ""
+              trailing = content.match?(/\s\z/) ? " " : ""
+            end
+            text = Text.single_line!(content)
+          end
+        end
+        if text.empty?
+          return "" if images.nil?
+
+          href = node["href"]
+          href.freeze if href
+          rendered = linked_images(images, href || "")
+          return rendered.empty? ? "" : "#{leading}#{rendered}#{trailing}"
+        end
+
+        markup = if Cleanup.link_noise?(text)
+                   ""
+                 elsif !@links || @in_link
+                   text
+                 else
+                   href = node["href"]
+                   href.freeze if href
+                   url = link_url(href || "")
+                   if !url
+                     text
+                   elsif same_as_url?(text, url) && !url.match?(MARKUP_IN_URL)
+                     url
+                   else
+                     "[#{Text.link_text(text)}](#{Text.destination(url)})"
+                   end
+                 end
+        rendered = if images.nil?
+                     markup
+                   elsif markup.empty?
+                     images.join(" ")
+                   else
+                     images << markup
+                     images.join(" ")
+                   end
+        return "" if rendered.empty?
+        return rendered if leading.empty? && trailing.empty?
+
+        "#{leading}#{rendered}#{trailing}"
       end
 
       # An email address can run over pieces: "<0" then "`@h.co>`", and over
@@ -180,52 +476,53 @@ module Nokodown
         @backslash_fence = false
         type = node.type
         if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
-          Text.escape(Text.collapse(node.content))
+          Text.render_text!(node.content)
         elsif type == Stats::ELEMENT_NODE
-          element_text(node)
+          element_piece(node, node.name)
         else
           ""
         end
       end
 
-      def element_text(node)
-        name = node.name
-        return emphasis(node, EMPHASIS[name]) if EMPHASIS.key?(name)
-        return code_span(node) if CODE.include?(name)
-
-        case name
-        when "br" then "\n"
-        when "wbr" then ""
-        when "a" then link(node)
-        when "img" then image(node)
-        when "video", "audio" then media(node)
-        when "q" then "\"#{render(Dom.children(node))}\""
-        when "math" then math(node)
-        when "sup", "sub" then script(node)
-        when "input" then node.key?("checked") ? "[x] " : "[ ] "
-        else
-          text = render(Dom.children(node))
-          Dom::BLOCK.include?(name) ? " #{text} " : text
-        end
-      end
-
       # Headings are bold already; nested emphasis of the same kind is dropped.
-      def emphasis(node, marker)
-        return render(Dom.children(node)) if @emphasis[marker].positive? || (@in_heading && marker == "**")
+      def emphasis(node, marker, idx = nil)
+        return render_children(node, false, idx) if @emphasis[marker].positive? || (@in_heading && marker == "**")
 
-        @emphasis[marker] += 1
-        content = render(Dom.children(node))
-        @emphasis[marker] -= 1
-        core = content.strip
-        return content if core.empty? || core.match?(/\A[^\p{L}\p{N}]*\z/)
-
-        "#{content[/\A\s*/]}#{marker}#{core}#{marker}#{content[/\s*\z/]}"
+        if idx && @f_sub_end[idx] == idx
+          content = leaf_render_text(node)
+        elsif idx
+          @emphasis[marker] += 1
+          content = render_children(node, false, idx)
+          @emphasis[marker] -= 1
+        else
+          child = node.child
+          sib = child&.next_sibling
+          if child && sib.nil? && (child.type == Stats::TEXT_NODE || child.type == Stats::CDATA_NODE)
+            @backslash_fence = false
+            content = Text.render_text!(child.content)
+          else
+            @emphasis[marker] += 1
+            content = child ? render_children_nonempty(child, false, sib) : +""
+            @emphasis[marker] -= 1
+          end
+        end
+        wrap_emphasis(content, marker)
       end
 
       def code_span(node)
-        text = Text.collapse(node.content)
+        text = Text.collapse!(node.content)
+        b0 = text.getbyte(0)
+        return "" if b0.nil?
+
+        blast = text.getbyte(-1)
+        if b0 > 32 && b0 < 128 && blast > 32 && blast < 128
+          span = Text.code_span(text)
+          @backslash_fence = span.getbyte(0) == BACKTICK && span.end_with?("\\`")
+          return span
+        end
+
         core = text.strip
-        return text.empty? ? "" : " " if core.empty?
+        return " " if core.empty?
 
         span = Text.code_span(core)
         trailing = text[/\s*\z/]
@@ -235,21 +532,38 @@ module Nokodown
 
       # Images inside a link with text are written before it rather than
       # inside its text. A link made only of images links each of them.
-      def link(node)
-        outer_images = @link_images
-        outer_link = @in_link
-        @link_images = []
-        @in_link = true
-        content = render(Dom.children(node))
-        images = @link_images
-        @link_images = outer_images
-        @in_link = outer_link
-
-        text = Text.single_line(content)
-        return surround_like(content, linked_images(images, node["href"].to_s)) if text.empty?
-
-        parts = images + [link_markup(text, node["href"].to_s)]
-        surround_like(content, parts.reject(&:empty?).join(" "))
+      def link(node, idx = nil)
+        if idx && @f_sub_end[idx] == idx
+          content = leaf_render_text(node)
+          images = nil
+        elsif idx
+          outer_images = @link_images
+          outer_link = @in_link
+          @link_images = nil
+          @in_link = true
+          content = render_children(node, false, idx)
+          images = @link_images
+          @link_images = outer_images
+          @in_link = outer_link
+        else
+          child = node.child
+          sib = child&.next_sibling
+          if child && sib.nil? && (child.type == Stats::TEXT_NODE || child.type == Stats::CDATA_NODE)
+            @backslash_fence = false
+            content = Text.render_text!(child.content)
+            images = nil
+          else
+            outer_images = @link_images
+            outer_link = @in_link
+            @link_images = nil
+            @in_link = true
+            content = child ? render_children_nonempty(child, false, sib) : +""
+            images = @link_images
+            @link_images = outer_images
+            @in_link = outer_link
+          end
+        end
+        format_link(node, content, images)
       end
 
       def linked_images(images, href)
@@ -259,18 +573,26 @@ module Nokodown
         images.map { |image| "[#{image}](#{Text.destination(url)})" }.join(" ")
       end
 
-      def link_markup(text, href)
-        return "" if text.empty? || text.match?(Patterns::LINK_NOISE_TEXT)
-        return text if !@links || @in_link
-
-        url = link_url(href)
-        return text unless url
-        return url if same_as_url?(text, url) && !url.match?(MARKUP_IN_URL)
-
-        "[#{Text.link_text(text)}](#{Text.destination(url)})"
-      end
-
       def same_as_url?(text, url)
+        unless text.include?("\\")
+          # bare() removes at most "https://www.mailto:/" (21 bytes with U+017F).
+          td = text.bytesize - url.bytesize
+          return false if td > 21 || td < -21
+          return false if text.include?(" ") && !url.include?(" ")
+
+          tb = text.getbyte(-1)
+          ub = url.getbyte(-1)
+          if tb && ub
+            ti = tb == 47 ? text.bytesize - 2 : text.bytesize - 1
+            ui = ub == 47 ? url.bytesize - 2 : url.bytesize - 1
+            if ti >= 21 && ui >= 21
+              tb = text.getbyte(ti)
+              ub = url.getbyte(ui)
+              return false if tb != ub
+            end
+          end
+          return bare(text) == bare(url)
+        end
         bare(text.delete("\\")) == bare(url)
       end
 
@@ -290,20 +612,22 @@ module Nokodown
         "#{leading}#{rendered}#{trailing}"
       end
 
-      def image(node)
-        alt = Dom.squish(node["alt"].to_s)
-        return Image.tex(alt) if node["class"].to_s.include?("mwe-math-fallback-image")
-        return Text.escape(alt) if Image.emoji?(node, alt)
+      def image(node, idx = nil)
+        raw_alt = node["alt"]
+        alt = raw_alt.nil? || raw_alt.empty? ? "" : Dom.squish(raw_alt)
+        cls = idx ? @f_classes[idx] : node["class"]
+        return Image.tex(alt) if cls && cls.include?("mwe-math-fallback-image")
+        return Text.escape(alt) if Image.emoji?(node, alt, cls)
         return "" if !@images || @in_heading
 
         src = Image.source(node, @urls)
         return "" if src.nil? || Image.decorative?(node, src, alt)
 
         markup = "![#{Text.link_text(Text.escape(alt))}](#{Text.destination(src)})"
-        record(markup, src, node)
-        return markup unless @link_images
+        record(markup, src, node, idx)
+        return markup unless @in_link
 
-        @link_images << markup
+        (@link_images ||= []) << markup
         ""
       end
 
@@ -319,12 +643,40 @@ module Nokodown
 
       # An image is redundant only if every copy of it is. Targets are the
       # pages whose text links make its thumbnail copies redundant.
-      def record(markup, src, node)
-        image = (@rendered_images[markup] ||= RenderedImage.new(src, true, Set.new))
-        key = Dom.key(node)
-        image.redundant &&= @redundant_images.key?(key)
-        target = @redundant_images[key]
-        image.targets << target if target
+      def record(markup, src, node, idx = nil)
+        if @redundant_images.empty?
+          image = @rendered_images[markup]
+          if image
+            image.redundant = false
+            image.count += 1
+          else
+            @rendered_images[markup] = RenderedImage.new(src, false, nil, 1)
+          end
+          return
+        end
+        image = @rendered_images[markup]
+        if image
+          image.count += 1
+        else
+          image = (@rendered_images[markup] = RenderedImage.new(src, true, nil, 1))
+        end
+        if idx && @redundant_images.key?(idx)
+          target = @redundant_images[idx]
+        elsif idx && !@redundant_has_str
+          image.redundant = false
+          target = nil
+        else
+          key = @f_lazy_keys ? node[Dom::FUSED_KEY] : Dom.key(node)
+          if key && @redundant_images.key?(key)
+            target = @redundant_images[key]
+          elsif (key = Dom.key(node)) && @redundant_images.key?(key)
+            target = @redundant_images[key]
+          else
+            image.redundant = false
+            target = nil
+          end
+        end
+        (image.targets ||= Set.new) << target if target
       end
 
       # Markdown has no superscript, and "2attempt" is wrong. Digits and signs
@@ -332,14 +684,15 @@ module Nokodown
       # caret or an underscore (x^n, a_n). Footnote markers such as [1],
       # symbols such as ® and small print read fine as plain text. The plain
       # text decides, so 2<sup><i>p</i></sup> is 2^p like 2<sup>p</sup>.
-      def script(node)
-        text = render(Dom.children(node))
-        core = Text.collapse(node.content).strip
-        return text if core.empty? || core.match?(FOOTNOTE_MARKER) || node.at_css("a, img, math")
+      def script(node, idx = nil)
+        text = render_children(node, false, idx)
+        core = Text.collapse!(node.content)
+        core.strip!
+        return text if core.empty? || core.match?(FOOTNOTE_MARKER) || node.at_css_impl(":is(a, img, math)")
 
         before = text_before(node) + text[/\A\s*/]
         after = text[/\s*\z/] + adjacent(node, :next_sibling)&.content.to_s
-        return nested_script(node, text, core, before, after) if node.at_css("sup, sub")
+        return nested_script(node, text, core, before, after) if node.at_css_impl(":is(sup, sub)")
 
         marked = node.name == "sup" ? superscript(core, before, after, text_before(node, skip_blank: true)) : subscript(node, core, before, after)
         marked ? surround_like(text, marked) : unmarked(text, core, before, after)
@@ -367,21 +720,37 @@ module Nokodown
         before = previous&.content.to_s
         return before unless before.match?(/\A[\d,.]+\z/)
 
-        earlier = previous.previous_sibling
+        earlier = adjacent_non_comment(previous, :previous_sibling)
         earlier = filled(earlier) if skip_blank
         "#{earlier&.content}#{before}"
       end
 
       def filled(node)
-        node = node.previous_sibling while node&.text? && node.content.strip.empty? && node.previous_sibling
+        while node && node.text? && node.content.strip.empty?
+          prev = adjacent_non_comment(node, :previous_sibling)
+          break unless prev
+
+          node = prev
+        end
         node
       end
 
       # The node right before or after this one, looking past inline wrappers
       # that it opens or closes (21<span><sup>st</sup></span>).
       def adjacent(node, direction)
-        node = node.parent while node.public_send(direction).nil? && inline_parent?(node)
-        node.public_send(direction)
+        loop do
+          sib = adjacent_non_comment(node, direction)
+          return sib if sib
+          return nil unless inline_parent?(node)
+
+          node = node.parent
+        end
+      end
+
+      def adjacent_non_comment(node, direction)
+        sib = node.public_send(direction)
+        sib = sib.public_send(direction) while sib && sib.type == Stats::COMMENT_NODE
+        sib
       end
 
       def inline_parent?(node)
