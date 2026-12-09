@@ -56,23 +56,95 @@ module Nokodown
         Preprocessor.new(body, full: true, assign_keys: true, mark_anchors: true).call
         fused_pre = nil
       end
-      nodes, mode = select_content(
+      nodes, mode, unique_keys, indexed_stats, root_indices = select_content(
         body, metadata[:page_type], product_page, urls,
         defer_keys: defer_keys, fused_pre: fused_pre,
         doc_numbered: meta_reader.doc_numbered || (metadata[:page_type].nil? && product_page),
-        has_chrome_itemtype: meta_reader.has_chrome_itemtype || (fused_pre && fused_pre.may_have_chrome_itemtype)
+        has_chrome_itemtype: meta_reader.has_chrome_itemtype || (fused_pre && fused_pre.may_have_chrome_itemtype),
+        site: (@title && metadata[:title] && metadata[:site].name?(metadata[:title])) ? metadata[:site] : nil
       )
-      if mode == :full
-        ProtectedEmails.reveal(nodes)
-      else
-        has_likes = fused_pre.nil? || fused_pre.marked_likes == true
-        ProtectedEmails.reveal_and_remove_furniture(nodes, has_likes: has_likes)
+      mut = if mode == :full
+              ProtectedEmails.reveal(nodes)
+            else
+              ProtectedEmails.reveal_and_remove_furniture(nodes, has_likes: true)
+            end
+      if indexed_stats && mut
+        indexed_stats.ensure_all_keys!
+        indexed_stats.release_index!
+        indexed_stats = nil
+        root_indices = nil
       end
       if fused_pre && @images && mode != :full
-        nodes.each { |node| clean_deferred_images_dom(fused_pre, node) }
+        clean_deferred_images(fused_pre, nodes, indexed_stats, root_indices)
       end
-      blocks = content(nodes, mode, urls, metadata)
+      blocks = content(
+        nodes, mode, urls, metadata,
+        unique_keys: unique_keys, stats: indexed_stats, root_indices: root_indices
+      )
+      indexed_stats&.release_index!
       result(blocks, metadata, mode)
+    end
+
+    # Restores lazy sources and cleans alt attributes for surviving images that
+    # the fused walk deferred; images inside <picture> were cleaned beforehand.
+    def clean_deferred_images(pre, nodes, stats, root_indices)
+      unless stats && stats.indexed?
+        nodes.each { |node| clean_deferred_images_dom(pre, node) }
+        return
+      end
+
+      img_idxs = stats.img_indices
+      return if img_idxs.nil? || img_idxs.empty?
+
+      f_nodes = stats.nodes
+      f_names = stats.names_arr
+      f_classes = stats.classes_arr
+      f_sub_end = stats.subtree_end
+      f_parent = stats.parent_idx
+      f_rem = stats.removed_arr
+      has_pic = stats.has_picture
+      nodes.each_with_index do |node, root_pos|
+        root_idx = root_indices && root_indices[root_pos]
+        root_idx = Dom.key(node)&.to_i unless root_idx && root_idx >= 0 && f_nodes[root_idx] == node
+        unless root_idx && root_idx >= 0 && f_nodes[root_idx] == node
+          clean_deferred_images_dom(pre, node)
+          next
+        end
+        next if has_pic && ancestor_named_at?(f_parent[root_idx], "picture", f_parent, f_names)
+
+        pos = img_idxs.bsearch_index { |idx| idx >= root_idx }
+        next unless pos
+
+        root_end = f_sub_end[root_idx]
+        while pos < img_idxs.size && (img_idx = img_idxs[pos]) <= root_end
+          if live_unpictured_img?(img_idx, root_idx, f_parent, f_names, f_rem, has_pic)
+            pre.restore_and_clean_image(f_nodes[img_idx], f_classes[img_idx])
+          end
+          pos += 1
+        end
+      end
+    end
+
+    def ancestor_named_at?(idx, tag, parent_idx, names_arr)
+      while idx > 0
+        return true if names_arr[idx] == tag
+
+        idx = parent_idx[idx]
+      end
+      false
+    end
+
+    def live_unpictured_img?(img_idx, root_idx, parent_idx, names_arr, removed_arr, has_pic)
+      return true unless removed_arr || has_pic
+
+      cur = img_idx
+      while cur >= root_idx
+        return false if (removed_arr && removed_arr[cur]) || (has_pic && names_arr[cur] == "picture")
+        break if cur == root_idx
+
+        cur = parent_idx[cur]
+      end
+      true
     end
 
     def clean_deferred_images_dom(pre, node)
@@ -85,20 +157,25 @@ module Nokodown
     # With max_length, rendering stops after about twice that much. When that
     # settles the result it is kept; otherwise the whole content is rendered,
     # so a page costs at most one short render and a whole one.
-    def content(nodes, mode, urls, metadata)
-      redundant = redundant_images(nodes, mode, urls)
+    def content(nodes, mode, urls, metadata, unique_keys: false, stats: nil, root_indices: nil)
+      redundant = redundant_images(nodes, mode, urls, stats: stats, root_indices: root_indices)
       budget = @max_length && [@max_length * 2, MIN_BUDGET].max
-      blocks, settled = render(nodes, mode, urls, redundant, metadata, budget)
-      settled ? blocks : render(nodes, mode, urls, redundant, metadata, nil).first
+      blocks, settled = render(nodes, mode, urls, redundant, metadata, budget,
+                               unique_keys: unique_keys, stats: stats, root_indices: root_indices)
+      settled ? blocks : render(nodes, mode, urls, redundant, metadata, nil,
+                                unique_keys: unique_keys, stats: stats, root_indices: root_indices).first
     end
 
     # The blocks, and whether they settle the result: either all of the
     # content was rendered, or the whole content gives the same first
     # max_length characters, title and excerpt. Cleanup keeps only blocks
     # that start the whole content's when content was left out.
-    def render(nodes, mode, urls, redundant, metadata, budget)
-      renderer = Markdown::Renderer.new(urls, images: @images, links: @links, redundant_images: redundant, budget: budget)
-      rendered = renderer.render(nodes)
+    def render(nodes, mode, urls, redundant, metadata, budget, unique_keys: false, stats: nil, root_indices: nil)
+      renderer = Markdown::Renderer.new(
+        urls, images: @images, links: @links, redundant_images: redundant,
+        budget: budget, unique_keys: unique_keys, stats: stats
+      )
+      rendered = renderer.render(nodes, root_indices: root_indices)
       more = renderer.cut?
       blocks = Markdown::Cleanup.call(rendered, renderer.rendered_images, full: mode == :full, more: more)
       h1 = blocks.any? { |block| block.kind == :heading && block.level == 1 }
@@ -125,16 +202,16 @@ module Nokodown
     end
 
     # Converting the whole page keeps every visible image.
-    def redundant_images(nodes, mode, urls)
+    def redundant_images(nodes, mode, urls, stats: nil, root_indices: nil)
       return {} if mode == :full || !@images
 
-      Markdown::RedundantImages.new(nodes, mode, urls).call
+      Markdown::RedundantImages.new(nodes, mode, urls, stats: stats, root_indices: root_indices).call
     end
 
     def select_content(body, page_type, product_page, urls,
                        defer_keys: false, fused_pre: nil, doc_numbered: false,
-                       has_chrome_itemtype: true)
-      return [[body], :full] unless @main_content
+                       has_chrome_itemtype: true, site: nil)
+      return [[body], :full, false, nil, nil] unless @main_content
 
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it, and Teasers unless attribution changes it.
@@ -145,26 +222,43 @@ module Nokodown
           has_template: false, preprocessor: fused_pre,
           lazy_keys: true
         )
+        pre_stats.doc_numbered = true if doc_numbered
         if pre_stats.indexed?
-          pre_stats.doc_numbered = true if doc_numbered
+          pre_stats.ensure_all_keys! if pre_stats.shared_keys && pre_stats.lazy_keys
           if pre_stats.has_anchors.nil?
-            pre_stats.has_anchors =
-              if pre_stats.fused?
-                HeadingAnchors.mark_indexed(body, pre_stats)
-              else
-                HeadingAnchors.mark(body)
-              end
+            if pre_stats.fused?
+              HeadingAnchors.mark_indexed(body, pre_stats)
+            else
+              HeadingAnchors.mark(body)
+            end
           end
+          pre_stats.has_anchors = true
         else
           HeadingAnchors.mark(body)
         end
       end
       attribution = PostAttribution.new(body, stats: pre_stats).call if ContentLocator::DISCUSSIONS.include?(page_type)
-      stats = Boilerplate.new(body, stats: pre_stats, has_chrome_itemtype: has_chrome_itemtype).call.stats
+      bp = Boilerplate.new(body, stats: pre_stats, has_chrome_itemtype: has_chrome_itemtype).call
+      stats = bp.stats
       if product_page
-        ProductReviews.new(body, stats: stats).call
+        pr_stats = stats
+        if pr_stats.nil?
+          pr_stats = Stats.new(body)
+          pr_stats.doc_numbered = bp.doc_numbered
+          pr_stats.streamed_placed = bp.streamed_placed
+          pr_stats.streamed_parents = bp.streamed_parents
+          pr_stats.unnumbered_nodes = bp.unnumbered_nodes
+        end
+        ProductReviews.new(body, stats: pr_stats).call
+        stats = pr_stats if stats.nil?
       end
-      stats ||= Stats.new(body)
+      if stats.nil?
+        stats = Stats.new(body)
+        stats.doc_numbered = bp.doc_numbered
+        stats.streamed_placed = bp.streamed_placed
+        stats.streamed_parents = bp.streamed_parents
+        stats.unnumbered_nodes = bp.unnumbered_nodes
+      end
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
       sel_indices = selection.indices
       if attribution
@@ -173,8 +267,9 @@ module Nokodown
         if wrote && indexed_before_write
           has_template = stats.has_template
           doc_numbered = stats.doc_numbered
-          has_anchors = stats.has_anchors
           streamed_placed = stats.streamed_placed
+          streamed_parents = stats.streamed_parents
+          stats.ensure_all_keys! if stats.shared_keys
           stats.release_index!
           stats = Stats.new(
             body,
@@ -182,29 +277,77 @@ module Nokodown
             has_template: has_template, overwrite_keys: true
           )
           stats.doc_numbered = doc_numbered
-          stats.has_anchors = has_anchors
+          stats.has_anchors = true
           stats.streamed_placed = streamed_placed
+          stats.streamed_parents = streamed_parents
+          stats.unnumbered_nodes = true
           sel_indices = nil
+          if stats.indexed?
+            snodes = stats.nodes
+            unless selection.nodes.all? { |n| (k = Dom.key(n)) && (ki = k.to_i) >= 0 && snodes[ki] == n }
+              stats.release_index!
+              detached_selection = true
+            end
+          end
+        elsif wrote
+          stats.unnumbered_nodes = true
         end
       end
       # On a forum thread, the forum's other threads ("Similar threads").
       teasers = Teasers.new(body, @url, urls, attribution ? nil : stats) if page_type == :forum
       teasers = nil if teasers && !teasers.possible?(selection.nodes)
-      stats.ensure_all_keys! if stats.respond_to?(:ensure_all_keys!)
+      unique_keys = !detached_selection && !stats.shared_keys && !stats.has_keyless
+      pruner_stats = stats.indexed? ? stats : nil
+      doc_meta_stats = stats
+      stats.ensure_all_keys! if (pruner_stats.nil? || teasers || !unique_keys) && stats.respond_to?(:ensure_all_keys!)
       if selection.mode == :article
-        if @title && stats.indexed? && sel_indices
-          lead, = title_lead_indexed(selection.nodes, sel_indices, stats)
+        lead_idx = nil
+        if @title && pruner_stats && sel_indices && unique_keys && !pruner_stats.outer_ancestor_keys
+          lead, lead_idx = title_lead_indexed(selection.nodes, sel_indices, pruner_stats)
         else
           lead = @title ? title_lead(selection.nodes) : []
         end
-        stats.release_index! if stats.indexed?
-        return [lead + cleaned_article(selection.nodes, page_type, urls, teasers), :article]
+        article, kept_stats = cleaned_article(
+          selection.nodes, page_type, urls, teasers,
+          unique_keys: unique_keys, stats: pruner_stats, has_thread: true,
+          root_indices: sel_indices,
+          doc_numbered: doc_meta_stats.doc_numbered,
+          streamed_placed: doc_meta_stats.streamed_placed,
+          streamed_parents: doc_meta_stats.streamed_parents,
+          unnumbered_nodes: doc_meta_stats.unnumbered_nodes,
+          site: site
+        )
+        out_indices = nil
+        if kept_stats && sel_indices
+          if lead.empty?
+            out_indices = sel_indices
+          elsif lead_idx
+            out_indices = [lead_idx] + sel_indices
+          else
+            kept_stats.ensure_all_keys!
+          end
+        end
+        if stats.indexed? && kept_stats.nil?
+          stats.ensure_all_keys!
+          stats.release_index!
+        end
+        return [lead + article, :article, unique_keys, kept_stats, out_indices]
       end
 
-      stats.release_index! if stats.indexed?
       found = teasers_in(teasers, selection.nodes)
-      Pruner.new(selection.nodes, :page, urls: urls).call
-      [Teasers.strip(selection.nodes, found), :page]
+      pruner = Pruner.new(selection.nodes, :page, urls: urls, unique_keys: unique_keys,
+                          stats: pruner_stats, has_thread: true,
+                          root_indices: pruner_stats ? sel_indices : nil,
+                          doc_numbered: doc_meta_stats.doc_numbered,
+                          streamed_placed: doc_meta_stats.streamed_placed,
+                          streamed_parents: doc_meta_stats.streamed_parents,
+                          unnumbered_nodes: doc_meta_stats.unnumbered_nodes).call
+      kept_stats = pruner_stats && pruner_stats.indexed? && !pruner.index_dirty ? pruner_stats : nil
+      if stats.indexed? && kept_stats.nil?
+        stats.ensure_all_keys!
+        stats.release_index!
+      end
+      [Teasers.strip(selection.nodes, found), :page, unique_keys, kept_stats, kept_stats ? sel_indices : nil]
     end
 
     # nodes: where teasers are looked for, before they are cleaned in place;
@@ -226,7 +369,7 @@ module Nokodown
       h1 = main&.at_css("h1")
       return [] if h1.nil? || Dom.text(h1).empty?
 
-      before?(h1, main, path) ? [h1] : []
+      before?(h1, main, path.map { |node| Dom.key(node) }.to_set) ? [h1] : []
     end
 
     def title_lead_indexed(nodes, sel_indices, stats)
@@ -291,12 +434,12 @@ module Nokodown
     end
 
     # Whether the body follows the headline inside <main>.
-    def before?(h1, main, path)
+    def before?(h1, main, path_keys)
       current = h1
       until current == main
         sibling = current
         while (sibling = sibling.next_element)
-          return true if path.any? { |node| node == sibling }
+          return true if path_keys.include?(Dom.key(sibling))
         end
         current = current.parent
       end
@@ -310,33 +453,129 @@ module Nokodown
     # pruned like a page. Cleaning runs on a copy so it can be undone.
     # Teasers are looked for in the content before it is cleaned in place,
     # or once a cleaned copy is kept, in what it still holds.
-    def cleaned_article(nodes, page_type, urls, teasers = nil)
-      copies = nodes.map(&:dup)
-      pruner = Pruner.new(copies, :article).call
-      if almost_nothing_kept?(copies, nodes)
-        found = teasers_in(teasers, nodes)
-        Pruner.new(nodes, :page, urls: urls).call
-        return Teasers.strip(nodes, found)
+    def cleaned_article(nodes, page_type, urls, teasers = nil, unique_keys: false, stats: nil, has_thread: true,
+                        root_indices: nil, doc_numbered: false, streamed_placed: false, streamed_parents: nil,
+                        unnumbered_nodes: false, site: nil)
+      if stats
+        return cleaned_article_in_place(
+          nodes, page_type, urls, teasers,
+          unique_keys: unique_keys, stats: stats, has_thread: has_thread, root_indices: root_indices,
+          site: site
+        )
       end
-      return Teasers.strip(copies, teasers_in(teasers, nodes, copies)) if keep_conditional_cleaning?(pruner, page_type)
+
+      copies = nodes.map(&:dup)
+      pruner = Pruner.new(
+        copies, :article, unique_keys: unique_keys,
+        doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: nil,
+        unnumbered_nodes: unnumbered_nodes
+      ).call
+      if almost_nothing_kept?(copies, pruner.initial_text_length)
+        found = teasers_in(teasers, nodes)
+        Pruner.new(
+          nodes, :page, urls: urls, unique_keys: unique_keys,
+          doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: streamed_parents,
+          unnumbered_nodes: unnumbered_nodes
+        ).call
+        return [Teasers.strip(nodes, found), nil]
+      end
+      if keep_conditional_cleaning?(pruner, page_type)
+        return [Teasers.strip(copies, teasers_in(teasers, nodes, copies)), nil]
+      end
 
       found = teasers_in(teasers, nodes)
-      Pruner.new(nodes, :article, conditional: false, urls: urls).call
-      Teasers.strip(nodes, found)
+      Pruner.new(
+        nodes, :article, conditional: false, urls: urls, unique_keys: unique_keys,
+        doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: streamed_parents,
+        unnumbered_nodes: unnumbered_nodes
+      ).call
+      [Teasers.strip(nodes, found), nil]
+    end
+
+    # Unlinks the selected roots while Pruner cleans in place so removals stay
+    # detached like a copy and can be undone if fallback cleaning is needed.
+    def cleaned_article_in_place(nodes, page_type, urls, teasers, unique_keys:, stats:, has_thread:, root_indices:, site: nil)
+      pre_prune_headings = site&.read_heading_words
+      saved = nodes.map { |node| [node.parent, node.next_sibling] }
+      nodes.each(&:unlink)
+      pruner = Pruner.new(
+        nodes, :article, unique_keys: unique_keys, stats: stats,
+        has_thread: has_thread, record_undo: true, min_conditional_share: CONDITIONAL_SHARE,
+        root_indices: root_indices
+      ).call
+      if !pruner.any_removed
+        unless teasers
+          site.cache_heading_words(pre_prune_headings) if pre_prune_headings
+          return [nodes, pruner.index_dirty ? nil : stats]
+        end
+
+        reattach_backups(nodes, saved)
+        found = teasers_in(teasers, nodes, nodes)
+        nodes.each(&:unlink)
+        site.cache_heading_words(pre_prune_headings) if pre_prune_headings
+        return [Teasers.strip(nodes, found), found.empty? && !pruner.index_dirty ? stats : nil]
+      end
+
+      initial = pruner.initial_text_length
+      min_needed = [MIN_ARTICLE_LENGTH, (initial * 0.25).ceil].min
+      fallback_mode =
+        if !pruner.kept_at_least?(min_needed) && almost_nothing_kept?(nodes, initial)
+          :page
+        elsif !keep_conditional_cleaning?(pruner, page_type)
+          :article
+        end
+      unless fallback_mode
+        unless teasers
+          site.cache_heading_words(pre_prune_headings) if pre_prune_headings
+          return [nodes, pruner.index_dirty ? nil : stats]
+        end
+
+        copies = nodes.map(&:dup)
+        stats.undo_pruned!(pruner.undo_log, pruner.saved_counts)
+        reattach_backups(nodes, saved)
+        return [Teasers.strip(copies, teasers_in(teasers, nodes, copies)), nil]
+      end
+
+      stats.undo_pruned!(pruner.undo_log, pruner.saved_counts)
+      reattach_backups(nodes, saved)
+      found = teasers_in(teasers, nodes)
+      pr2 = Pruner.new(
+        nodes, fallback_mode, conditional: fallback_mode == :page, urls: urls,
+        unique_keys: unique_keys, stats: stats, has_thread: has_thread, root_indices: root_indices
+      ).call
+      [teasers ? Teasers.strip(nodes, found) : nodes, found.empty? && !pr2.index_dirty ? stats : nil]
+    end
+
+    def reattach_backups(backups, saved)
+      i = backups.size - 1
+      while i >= 0
+        parent, next_s = saved[i]
+        if parent
+          if next_s && next_s.parent == parent
+            next_s.add_previous_sibling(backups[i])
+          elsif i + 1 < backups.size && backups[i + 1].parent == parent
+            backups[i + 1].add_previous_sibling(backups[i])
+          else
+            parent.add_child(backups[i])
+          end
+        end
+        i -= 1
+      end
     end
 
     # When what conditional cleaning removed from a declared article is mostly
     # links, it was a grid of teasers for other stories, not the article. On
     # listings and hubs the same teasers are the content.
     def keep_conditional_cleaning?(pruner, page_type)
+      return true if pruner.conditional_share_at_least?(CONDITIONAL_SHARE)
       return true if pruner.conditional_share >= CONDITIONAL_SHARE
 
       page_type == :article && pruner.removed_link_share > REMOVED_LINK_SHARE
     end
 
-    def almost_nothing_kept?(copies, nodes)
+    def almost_nothing_kept?(copies, initial_length)
       kept = copies.sum { |node| Dom.text(node).length }
-      kept < MIN_ARTICLE_LENGTH && kept < nodes.sum { |node| Dom.text(node).length } * 0.25
+      kept < MIN_ARTICLE_LENGTH && kept < initial_length * 0.25
     end
 
     # One H1 at the top: the page's own if the content opens with one,
