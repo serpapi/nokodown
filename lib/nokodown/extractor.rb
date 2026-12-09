@@ -43,15 +43,43 @@ module Nokodown
       return result([], metadata, :none) if body.nil?
 
       product_page = @main_content && meta_reader.product_page?(metadata[:page_type])
-      Preprocessor.new(body, full: !@main_content).call
-      nodes, mode = select_content(body, metadata[:page_type], product_page, urls)
+      defer_keys = @main_content
+      if defer_keys
+        fused_pre = Preprocessor.new(
+          body, full: false, assign_keys: false, mark_anchors: false,
+          article_body_nodes: meta_reader.article_body_nodes,
+          body_h1s: meta_reader.body_h1s,
+          prescan: meta_reader.prescan_ready ? meta_reader : nil
+        )
+        fused_pre.call_before_hidden
+      else
+        Preprocessor.new(body, full: true, assign_keys: true, mark_anchors: true).call
+        fused_pre = nil
+      end
+      nodes, mode = select_content(
+        body, metadata[:page_type], product_page, urls,
+        defer_keys: defer_keys, fused_pre: fused_pre,
+        doc_numbered: meta_reader.doc_numbered || (metadata[:page_type].nil? && product_page),
+        has_chrome_itemtype: meta_reader.has_chrome_itemtype || (fused_pre && fused_pre.may_have_chrome_itemtype)
+      )
       if mode == :full
         ProtectedEmails.reveal(nodes)
       else
-        ProtectedEmails.reveal_and_remove_furniture(nodes)
+        has_likes = fused_pre.nil? || fused_pre.marked_likes == true
+        ProtectedEmails.reveal_and_remove_furniture(nodes, has_likes: has_likes)
+      end
+      if fused_pre && @images && mode != :full
+        nodes.each { |node| clean_deferred_images_dom(fused_pre, node) }
       end
       blocks = content(nodes, mode, urls, metadata)
       result(blocks, metadata, mode)
+    end
+
+    def clean_deferred_images_dom(pre, node)
+      imgs = node.name == "img" ? [node] : node.css_impl("img").to_a
+      imgs.each do |img|
+        pre.restore_and_clean_image(img) unless Dom.ancestors_named(img, "picture").any?
+      end
     end
 
     # With max_length, rendering stops after about twice that much. When that
@@ -103,20 +131,44 @@ module Nokodown
       Markdown::RedundantImages.new(nodes, mode, urls).call
     end
 
-    def select_content(body, page_type, product_page, urls)
+    def select_content(body, page_type, product_page, urls,
+                       defer_keys: false, fused_pre: nil, doc_numbered: false,
+                       has_chrome_itemtype: true)
       return [[body], :full] unless @main_content
 
-      attribution = PostAttribution.new(body).call if ContentLocator::DISCUSSIONS.include?(page_type)
       # ContentLocator reuses the counts Boilerplate kept, unless the page
       # changed after it, and Teasers unless attribution changes it.
-      stats = Boilerplate.new(body).call.stats
+      if defer_keys
+        pre_stats = Stats.new(
+          body,
+          collect_classes: true, assign_keys: true, indexed: true,
+          has_template: false, preprocessor: fused_pre,
+          lazy_keys: true
+        )
+        if pre_stats.indexed?
+          pre_stats.doc_numbered = true if doc_numbered
+          if pre_stats.has_anchors.nil?
+            pre_stats.has_anchors =
+              if pre_stats.fused?
+                HeadingAnchors.mark_indexed(body, pre_stats)
+              else
+                HeadingAnchors.mark(body)
+              end
+          end
+        else
+          HeadingAnchors.mark(body)
+        end
+      end
+      attribution = PostAttribution.new(body, stats: pre_stats).call if ContentLocator::DISCUSSIONS.include?(page_type)
+      stats = Boilerplate.new(body, stats: pre_stats, has_chrome_itemtype: has_chrome_itemtype).call.stats
       if product_page
-        ProductReviews.new(body).call
-        stats = nil
+        ProductReviews.new(body, stats: stats).call
       end
       stats ||= Stats.new(body)
+      stats.ensure_all_keys! if stats.respond_to?(:ensure_all_keys!)
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
-      attribution&.write(selection.nodes)
+      attribution&.write(selection.nodes, assign_keys: true)
+      stats.release_index! if stats.indexed?
       # On a forum thread, the forum's other threads ("Similar threads").
       teasers = Teasers.new(body, @url, urls, attribution ? nil : stats) if page_type == :forum
       if selection.mode == :article
