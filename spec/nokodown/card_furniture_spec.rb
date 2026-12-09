@@ -27,6 +27,13 @@ RSpec.describe Nokodown::CardFurniture do
     topic(post(counter("3 Likes")) + post(counter("1,204 Likes"), answer)).should == "# Starter smells like acetone\n\n#{question}\n\n#{answer}"
   end
 
+  it "drops a post's like count when userInteractionCount precedes interactionType" do
+    reversed = "<div itemprop='interactionStatistic' itemscope itemtype='http://schema.org/InteractionCounter'>" \
+               "<meta itemprop='userInteractionCount' content='10'><meta itemprop='interactionType' content='http://schema.org/LikeAction'>" \
+               "<span class='post-likes'>10 Likes</span></div>"
+    topic(post(reversed)).should == "# Starter smells like acetone\n\n#{question}"
+  end
+
   it "keeps the like count of the whole page" do
     topic(post(counter("3 Likes")), main_content: false).should include("#{question}\n\n3 Likes")
   end

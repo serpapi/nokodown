@@ -13,6 +13,7 @@ module Nokodown
     LIKE_COUNT = /\A(\d[\d.,]*)(?:\s\p{L}+){0,2}\z/.freeze
     COUNTER_PARTS = Set.new(%w[meta span]).freeze
     OVERLAYS = "a[aria-labelledby]"
+    COMBINED_SELECTOR = ":is([#{LIKES}], #{OVERLAYS})"
     MEDIA = Set.new(%w[img picture video audio iframe]).freeze
     WORD = /[\p{L}\p{N}]/.freeze
     # How many nodes before one are read for its nearest content.
@@ -22,15 +23,42 @@ module Nokodown
 
     # Before <meta> elements go with the other junk.
     def mark(body)
-      body.css(COUNTERS).each { |counter| counter[LIKES] = "" if like_counter?(counter) }
+      marked = false
+      body.css_impl(COUNTERS).each do |counter|
+        if like_counter?(counter)
+          counter[LIKES] = ""
+          marked = true
+        end
+      end
+      marked
     end
 
     def remove(nodes)
+      mutated = false
+      overlays = nil
       nodes.each do |root|
-        root.css("[#{LIKES}]").to_a.each { |counter| counter.remove if after_text?(counter, root) }
+        hits = root.css_impl(COMBINED_SELECTOR)
+        next if hits.empty?
+
+        likes = nil
+        hits.each do |node|
+          if node.key?(LIKES)
+            (likes ||= []) << node
+          else
+            (overlays ||= []) << [node, root]
+          end
+        end
+        likes&.each do |counter|
+          if after_text?(counter, root)
+            counter.remove
+            mutated = true
+          end
+        end
       end
-      overlays = nodes.flat_map { |root| root.css(OVERLAYS).map { |overlay| [overlay, root] } }
-      remove_overlays(overlays, nodes) unless overlays.empty?
+      if overlays
+        mutated = true if remove_overlays(overlays, nodes)
+      end
+      mutated
     end
 
     # The counter's type and count are in <meta> elements beside the count
@@ -71,6 +99,8 @@ module Nokodown
     # True for text, false for media, a heading or too much to read, nil
     # for nothing.
     def last_content(node, budget)
+      return nil if node.type == Stats::COMMENT_NODE
+
       return false if (budget[0] -= 1).negative?
       return node.content.match?(WORD) || nil if node.text?
       return nil unless node.element?
@@ -100,7 +130,7 @@ module Nokodown
 
     def neighbor(node, step)
       node = node.send(step)
-      node = node.send(step) while node && !node.element? && Dom.text(node).empty?
+      node = node.send(step) while node && !node.element? && (node.type == Stats::COMMENT_NODE || Dom.text(node).empty?)
       node
     end
 
@@ -117,8 +147,9 @@ module Nokodown
     # looked for in the chosen content only, so one left out of it leaves
     # the overlay as the card's title.
     def remove_overlays(overlays, nodes)
+      mutated = false
       titles = {}
-      nodes.each { |root| root.css("a[id]").each { |link| titles[link["id"]] ||= link } }
+      nodes.each { |root| root.css_impl("a[id]").each { |link| titles[link["id"]] ||= link } }
       texts = {}
       overlays.each do |overlay, root|
         title = titles[overlay["aria-labelledby"].strip]
@@ -127,8 +158,12 @@ module Nokodown
         text = texts[title["id"]] ||= Dom.text(title)
         next unless !text.empty? && Dom.text(overlay) == text && own_line?(overlay)
 
-        overlay.remove if card_title?(title, overlay.parent) && after_text?(overlay, root)
+        if card_title?(title, overlay.parent) && after_text?(overlay, root)
+          overlay.remove
+          mutated = true
+        end
       end
+      mutated
     end
 
     def same_target?(link, other)
@@ -155,7 +190,7 @@ module Nokodown
       until node == card
         sibling = node.next_sibling
         while sibling
-          return true if !overlay?(sibling) && Dom.text(sibling).match?(WORD)
+          return true if sibling.type != Stats::COMMENT_NODE && !overlay?(sibling) && Dom.text(sibling).match?(WORD)
 
           sibling = sibling.next_sibling
         end
