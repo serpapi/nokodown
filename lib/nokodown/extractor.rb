@@ -165,17 +165,43 @@ module Nokodown
         ProductReviews.new(body, stats: stats).call
       end
       stats ||= Stats.new(body)
-      stats.ensure_all_keys! if stats.respond_to?(:ensure_all_keys!)
       selection = ContentLocator.new(body, page_type: page_type, stats: stats).call
-      attribution&.write(selection.nodes, assign_keys: true)
-      stats.release_index! if stats.indexed?
+      sel_indices = selection.indices
+      if attribution
+        indexed_before_write = stats.indexed?
+        wrote = attribution.write(selection.nodes, assign_keys: !indexed_before_write)
+        if wrote && indexed_before_write
+          has_template = stats.has_template
+          doc_numbered = stats.doc_numbered
+          has_anchors = stats.has_anchors
+          streamed_placed = stats.streamed_placed
+          stats.release_index!
+          stats = Stats.new(
+            body,
+            assign_keys: true, indexed: true,
+            has_template: has_template, overwrite_keys: true
+          )
+          stats.doc_numbered = doc_numbered
+          stats.has_anchors = has_anchors
+          stats.streamed_placed = streamed_placed
+          sel_indices = nil
+        end
+      end
       # On a forum thread, the forum's other threads ("Similar threads").
       teasers = Teasers.new(body, @url, urls, attribution ? nil : stats) if page_type == :forum
+      teasers = nil if teasers && !teasers.possible?(selection.nodes)
+      stats.ensure_all_keys! if stats.respond_to?(:ensure_all_keys!)
       if selection.mode == :article
-        lead = @title ? title_lead(selection.nodes) : []
+        if @title && stats.indexed? && sel_indices
+          lead, = title_lead_indexed(selection.nodes, sel_indices, stats)
+        else
+          lead = @title ? title_lead(selection.nodes) : []
+        end
+        stats.release_index! if stats.indexed?
         return [lead + cleaned_article(selection.nodes, page_type, urls, teasers), :article]
       end
 
+      stats.release_index! if stats.indexed?
       found = teasers_in(teasers, selection.nodes)
       Pruner.new(selection.nodes, :page, urls: urls).call
       [Teasers.strip(selection.nodes, found), :page]
@@ -200,16 +226,77 @@ module Nokodown
       h1 = main&.at_css("h1")
       return [] if h1.nil? || Dom.text(h1).empty?
 
-      before?(h1, main, path.map { |node| Dom.key(node) }.to_set) ? [h1] : []
+      before?(h1, main, path) ? [h1] : []
+    end
+
+    def title_lead_indexed(nodes, sel_indices, stats)
+      first_idx = sel_indices.first
+      return [[], nil] if first_idx.nil?
+
+      names_arr = stats.names_arr
+      subtree_end = stats.subtree_end
+      h_idxs = stats.heading_indices
+      hlen = h_idxs ? h_idxs.size : 0
+      sel_indices.each do |si|
+        return [[], nil] if names_arr[si] == "h1"
+
+        se = subtree_end[si]
+        if h_idxs
+          pos = h_idxs.bsearch_index { |hi| hi > si }
+          next unless pos
+
+          while pos < hlen
+            hi = h_idxs[pos]
+            break if hi > se
+
+            return [[], nil] if names_arr[hi] == "h1" && stats.live_index?(hi)
+
+            pos += 1
+          end
+        else
+          return [title_lead(nodes), nil]
+        end
+      end
+
+      parent_idx = stats.parent_idx
+      f_nodes = stats.nodes
+      main_idx = nil
+      p = parent_idx[first_idx]
+      while p && p > 0
+        if names_arr[p] == "main" || f_nodes[p]["role"] == "main"
+          main_idx = p
+          break
+        end
+        p = parent_idx[p]
+      end
+      return [[], nil] unless main_idx
+
+      pos = h_idxs.bsearch_index { |hi| hi > main_idx }
+      return [[], nil] unless pos
+
+      while pos < hlen
+        hi = h_idxs[pos]
+        break if hi >= first_idx
+        pos += 1
+        next unless names_arr[hi] == "h1" && stats.live_index?(hi)
+
+        h1 = f_nodes[hi]
+        return [[], nil] if Dom.text(h1).empty?
+
+        return [[], nil] if subtree_end[hi] >= first_idx
+
+        return [[h1], hi]
+      end
+      [[], nil]
     end
 
     # Whether the body follows the headline inside <main>.
-    def before?(h1, main, path_keys)
+    def before?(h1, main, path)
       current = h1
       until current == main
         sibling = current
         while (sibling = sibling.next_element)
-          return true if path_keys.include?(Dom.key(sibling))
+          return true if path.any? { |node| node == sibling }
         end
         current = current.parent
       end

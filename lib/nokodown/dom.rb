@@ -331,11 +331,6 @@ module Nokodown
       !node[THREAD].nil?
     end
 
-    def mark_as_thread(node)
-      node[THREAD] = "1"
-      elements(node).each { |descendant| descendant[THREAD] = "1" }
-    end
-
     def thread_post?(node)
       thread?(node) && secondary?(node)
     end
