@@ -362,6 +362,14 @@ RSpec.describe Nokodown do
       extract(html).should include("```python\nprint(x)\n```")
     end
 
+    it "drops a loading placeholder from an image gallery as from any other list" do
+      gallery = '<ul>Loading<li><img src="/a.jpg" alt=""></li><li><img src="/b.jpg" alt=""></li></ul>'
+      markdown = extract("<article><h1>Post</h1>#{prose}#{prose}#{gallery}#{prose}</article>")
+
+      markdown.should_not include("Loading")
+      markdown.should_not include("a.jpg")
+    end
+
     it "drops a dateline spelled with a ligature as it drops one spelled with plain letters" do
       html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>Poﬆed 3 March 2024</p>#{prose}</article>"
 

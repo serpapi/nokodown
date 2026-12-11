@@ -74,8 +74,8 @@ module Nokodown
         return true if w.negative?
         return false if player?
 
-        want = if suspicious?(w)
-                 !image_gallery?
+        want = if suspicious?(w) && !image_gallery?
+                 true
                else
                  c = @c
                  if c == 0 || (@strict_ws && (c < 2 || c > 13 || ((AD_LEN_MASK >> c) & 1) == 0))
