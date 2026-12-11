@@ -397,10 +397,6 @@ module Nokodown
         s = s.gsub(UNLINK_LINK, '\1') if s.include?("](")
         s
       end
-
-      def table_cell(text)
-        single_line(text).gsub("|", "\\|")
-      end
     end
   end
 end
