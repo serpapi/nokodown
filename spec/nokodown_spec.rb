@@ -370,6 +370,13 @@ RSpec.describe Nokodown do
       markdown.should_not include("a.jpg")
     end
 
+    it "drops a filter line spelled with a ligature as it drops one spelled with plain letters" do
+      html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>\uFB01lter &amp; Sort</p>#{prose}</article>"
+
+      extract(html).should_not include("Sort")
+      extract(html.sub("\uFB01lter", "Filter")).should_not include("Sort")
+    end
+
     it "drops a dateline spelled with a ligature as it drops one spelled with plain letters" do
       html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>Poﬆed 3 March 2024</p>#{prose}</article>"
 

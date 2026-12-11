@@ -240,7 +240,7 @@ module Nokodown
         c(?:lick\sto\sexpand|o(?:ntinue\sreading|py\slink|pied|mpare\sproducts?(?:\s\(\d+\))?)|hoose\soptions|omments?)|
         d(?:irect\slink\sto\sthis\s(?:heading|section))|
         e(?:mail(?:\sthis)?|nlarge\sthis\simage)|
-        f(?:ilter\s(?:&|and)\ssort)|
+        filter\s(?:&|and)\ssort|
         h(?:ide\scaption)|
         i(?:mage\s\d+\s(?:of|\/)\s\d+)|
         j(?:ump\sto\s(?:main\s)?content)|
