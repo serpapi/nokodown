@@ -536,6 +536,13 @@ RSpec.describe Nokodown do
 
       markdown.should == "Done ✅"
     end
+
+    it "cleans the escaped markup in an emoji's alt text of the main content" do
+      prose = "<p>#{'The command line tool runs on every major platform and needs nothing else to work. ' * 3}</p>"
+      html = "<article><h1>Post</h1>#{prose}<p>Done <img class=\"emoji\" alt=\"&lt;b&gt;smile&lt;/b&gt;\" src=\"/e.png\"></p>#{prose}</article>"
+
+      Nokodown.to_markdown(html, images: false).should include("Done smile")
+    end
   end
 
   describe "links: false" do

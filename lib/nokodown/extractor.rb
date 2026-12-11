@@ -74,7 +74,7 @@ module Nokodown
         indexed_stats = nil
         root_indices = nil
       end
-      if fused_pre && @images && mode != :full
+      if fused_pre && mode != :full
         clean_deferred_images(fused_pre, nodes, indexed_stats, root_indices)
       end
       blocks = content(
