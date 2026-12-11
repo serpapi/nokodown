@@ -135,10 +135,10 @@ module Nokodown
       end
       title = page_title(clean(json[:title] || first_value(meta, TITLE_KEYS)), site_name, site)
       root_lang = clean(@doc.root&.[]("lang"))
-      if root_lang.nil? && !@doc_numbered &&
-         (!@content_language.nil? ||
-          !@doc.at_css_impl("meta[http-equiv='content-language'], meta[http-equiv='Content-Language']").nil?)
-        @doc_numbered = true
+      language_meta = nil
+      if root_lang.nil? && (!@content_language.nil? || !@doc_numbered)
+        language_meta = @doc.at_css_impl("meta[http-equiv='content-language'], meta[http-equiv='Content-Language']")
+        @doc_numbered = true if language_meta && !@doc_numbered
       end
       result = {
         title: title && heading_title(title, site),
@@ -147,7 +147,7 @@ module Nokodown
         excerpt: clean(json[:excerpt] || first_value(meta, EXCERPT_KEYS)),
         site_name: site_name,
         published_time: clean(json[:published_time] || meta["article:published_time"] || meta["parsely-pub-date"] || document_published_time),
-        lang: root_lang || clean(@content_language),
+        lang: root_lang || clean(language_meta ? language_meta["content"] : @content_language),
         page_type: discussion_type(items) || json[:type] || og_type(meta)
       }
       @meta_done = true

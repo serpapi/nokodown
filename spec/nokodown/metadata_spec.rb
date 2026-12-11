@@ -337,4 +337,11 @@ RSpec.describe Nokodown::Metadata do
     result[:byline].should == "Sam Rivera"
     Nokodown.extract('<html lang="pt-BR"><p>Olá</p></html>').lang.should == "pt-BR"
   end
+
+  it "reads the language from the first content-language tag, also when that has no content" do
+    tags = '<meta http-equiv="content-language"><meta http-equiv="content-language" content="en">'
+
+    Nokodown.extract("<html><head>#{tags}</head><body><p>Hello</p></body></html>").lang.should be_nil
+    Nokodown.extract("<html><head><meta http-equiv=\"content-language\" content=\"en\"></head><body><p>Hello</p></body></html>").lang.should == "en"
+  end
 end
