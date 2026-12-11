@@ -361,6 +361,28 @@ RSpec.describe Nokodown do
 
       extract(html).should include("```python\nprint(x)\n```")
     end
+
+    it "drops a loading placeholder from an image gallery as from any other list" do
+      gallery = '<ul>Loading<li><img src="/a.jpg" alt=""></li><li><img src="/b.jpg" alt=""></li></ul>'
+      markdown = extract("<article><h1>Post</h1>#{prose}#{prose}#{gallery}#{prose}</article>")
+
+      markdown.should_not include("Loading")
+      markdown.should_not include("a.jpg")
+    end
+
+    it "drops a filter line spelled with a ligature as it drops one spelled with plain letters" do
+      html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>\uFB01lter &amp; Sort</p>#{prose}</article>"
+
+      extract(html).should_not include("Sort")
+      extract(html.sub("\uFB01lter", "Filter")).should_not include("Sort")
+    end
+
+    it "drops a dateline spelled with a ligature as it drops one spelled with plain letters" do
+      html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>Poﬆed 3 March 2024</p>#{prose}</article>"
+
+      extract(html).should_not include("Poﬆed")
+      extract(html.sub("Poﬆed", "Posted")).should_not include("Posted")
+    end
   end
 
   describe "main_content: false" do
@@ -520,6 +542,13 @@ RSpec.describe Nokodown do
       markdown = convert('<p><img src="/a.png" alt="Chart"> Done <img class="emoji" alt="✅" src="/e.png"></p>', images: false)
 
       markdown.should == "Done ✅"
+    end
+
+    it "cleans the escaped markup in an emoji's alt text of the main content" do
+      prose = "<p>#{'The command line tool runs on every major platform and needs nothing else to work. ' * 3}</p>"
+      html = "<article><h1>Post</h1>#{prose}<p>Done <img class=\"emoji\" alt=\"&lt;b&gt;smile&lt;/b&gt;\" src=\"/e.png\"></p>#{prose}</article>"
+
+      Nokodown.to_markdown(html, images: false).should include("Done smile")
     end
   end
 
@@ -1122,6 +1151,82 @@ RSpec.describe Nokodown do
         Nokodown.to_markdown(html.encode(encoding), title: false).should == "日本語のニュースを読む。こちらは記事の本文です。"
         Nokodown.to_markdown("\uFEFF#{html}".encode(encoding).b, title: false).should == "日本語のニュースを読む。こちらは記事の本文です。" unless encoding == "UTF-32LE"
       end
+    end
+  end
+
+  describe "misnested formatting and deep nesting" do
+    it "extracts forum pages with misnested formatting copies" do
+      html = '<html><head><meta name="generator" content="vBulletin 5.6"></head><body>' \
+             '<form><input type="text" name="q"><button>Go</button></form>' \
+             '<div class="post"><time datetime="2024-01-01">Jan 1</time><a class="username" href="/u/1">alice</a>' \
+             '<div class="content"><b class="x"><p>Bold misnested paragraph of the first post.</b> More text.</p></div></div>' \
+             '<h1>Thread title</h1><h2>Sub</h2><p>Tail paragraph.</p></body></html>'
+
+      Nokodown.to_markdown(html).should ==
+        "Jan 1[alice](/u/1)\n\n**Bold misnested paragraph of the first post.** More text.\n\n" \
+        "# Thread title\n\n## Sub\n\nTail paragraph."
+    end
+
+    it "keeps link text inside a block-in-link formatting wrapper" do
+      para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua."
+      html = "<article><h1>Post title here</h1><p>#{para}</p>" \
+             '<p><strong><a href="/signup"><div class="cta">Sign up for the newsletter</div>and get updates</a></strong></p>' \
+             "<p>#{para}</p><p>#{para}</p></article>"
+
+      Nokodown.to_markdown(html).should ==
+        "# Post title here\n\n#{para}\n\n**[Sign up for the newsletter](/signup)**\n\n**[and get updates](/signup)**\n\n#{para}"
+    end
+
+    it "shields landmarks when nesting exceeds Preprocessor::MAX_DEPTH" do
+      prose = "Coffee is brewed from roasted beans. " * 10
+      html = "<html><body><main class=\"sidebar-wrapper\"><h1>Deep title</h1>" \
+             "#{'<div>' * 65}<p>#{prose}</p>#{'</div>' * 65}</main></body></html>"
+
+      Nokodown.to_markdown(html).should == "# Deep title\n\n#{prose.strip}"
+    end
+
+    it "honors pre-existing data-nokodown-thread attributes on non-forum pages" do
+      prose = "Coffee is brewed from roasted beans. " * 20
+      html = "<html><body><article><h1>Brewing Guide</h1>" \
+             '<div class="entry-header" data-nokodown-thread=""><a class="post-comment-link" href="/comments">No Comments</a></div>' \
+             "<p>#{prose}</p></article></body></html>"
+
+      Nokodown.to_markdown(html).should include("[No Comments](/comments)")
+    end
+
+    it "shares block-containment memo across misnested formatting copies inside a definition list" do
+      prose = "Coffee is brewed from roasted beans. " * 20
+      html = "<html><body><main><h1>Profile</h1><dl>" \
+             "<dt>User</dt><dd><span>Joined 2024</span><i class='k'><h2></dd>" \
+             "<dd><span class='website'><a href='https://example.org'>Website</a></i></span></dd>" \
+             "</dl><p>#{prose}</p></main></body></html>"
+
+      Nokodown.to_markdown(html).should include("- **User**: Joined 2024; [Website](https://example.org)")
+    end
+
+    it "ignores headings inside template when keeping a page-like hidden wrapper" do
+      prose = "Coffee is brewed from roasted beans. " * 25
+      html = "<html><body><template><main><h1>Template Title</h1></main></template>" \
+             "<div id=\"wrap\" aria-hidden=\"true\"><p>#{prose}</p></div></body></html>"
+
+      Nokodown.to_markdown(html).should include("Coffee is brewed from roasted beans.")
+    end
+
+    it "preserves aria-controls panel ids from hidden controls removed earlier" do
+      html = '<html><body><div hidden><span aria-controls="panel-1">Toggle</span></div>' \
+             '<div id="panel-1" role="region" aria-hidden="true">Panel body</div>' \
+             "<p>Visible body</p></body></html>"
+
+      Nokodown.to_markdown(html, main_content: false).should include("Panel body")
+      Nokodown.to_markdown(html).should include("Panel body")
+    end
+
+    it "counts removed button text when checking whether an outside h1 is a logo" do
+      prose = "Coffee is brewed from roasted beans. " * 25
+      html = '<html><body><h1><button>Menu</button><img src="/logo.png"></h1>' \
+             "<div aria-hidden=\"true\"><p>#{prose}</p></div></body></html>"
+
+      Nokodown.to_markdown(html).should == "![](/logo.png)"
     end
   end
 end

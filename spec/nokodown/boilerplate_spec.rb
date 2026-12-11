@@ -418,4 +418,50 @@ RSpec.describe Nokodown::Boilerplate do
     body.css(".share-bar").should be_empty
     calls.should < 5
   end
+
+  it "includes non-noise ids in the signature when keeping positive-named furniture" do
+    post = "Heat pumps move warmth from outside air into the home even in winter. " * 4
+    html = "#{prose('Forum topic', 4)}<div id=\"post_content550476\" class=\"footer\"><p>#{post}</p></div>"
+
+    text = remaining(html)
+
+    text.should include("Forum topic")
+    text.should include("Heat pumps move warmth")
+  end
+
+  it "removes chrome itemtype nodes revealed by unwrapping noscript" do
+    body_prose = "Heat pumps move warmth from outside air into the home even in winter. " * 8
+    html = <<~HTML
+      <html><body>
+        <noscript>
+          <article><h1>Heat Pumps</h1><p>#{body_prose}</p></article>
+          <ul><li itemtype="http://schema.org/SiteNavigationElement"><a href="/terms">Terms of Service</a></li></ul>
+        </noscript>
+      </body></html>
+    HTML
+
+    markdown = Nokodown.to_markdown(html)
+
+    markdown.should include("Heat Pumps")
+    markdown.should_not include("Terms of Service")
+  end
+
+  it "does not mark prose_blocks from a shared-key card run below the character threshold" do
+    big_drawer = %(<div class="drawer">#{"<p>Heat pumps move warmth from outside air into the home efficiently. </p>" * 8}</div>)
+    html = <<~HTML
+      <html><body>
+        <b><p>Intro</b> still going</p>
+        <ul class="drawer-list"><li><a href="/nav">Menu item</a></li></ul>
+        <div class="drawer">Short 1</div>
+        <div class="drawer">Short 2</div>
+        #{big_drawer}
+        <article>#{prose("Main Story", 25)}</article>
+      </body></html>
+    HTML
+
+    text = remaining(html)
+
+    text.should include("Main Story")
+    text.should_not include("Menu item")
+  end
 end

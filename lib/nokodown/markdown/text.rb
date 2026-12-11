@@ -6,6 +6,11 @@ module Nokodown
     # meaning, so prose stays free of backslashes.
     module Text
       INVISIBLE = "\u00AD\u200B\u2060\uFEFF"
+      INVISIBLE_BYTES = Regexp.new("\xC2\xAD|\xE2\x80\x8B|\xE2\x81\xA0|\xEF\xBB\xBF".b, Regexp::NOENCODING).freeze
+      B_AD = "\xC2\xAD".b.freeze
+      B_200B = "\xE2\x80\x8B".b.freeze
+      B_2060 = "\xE2\x81\xA0".b.freeze
+      B_FEFF = "\xEF\xBB\xBF".b.freeze
       # Every character escape may change; most text has none.
       ESCAPABLE = /[\\`*_\]<]/.freeze
       # What CommonMark reads as an entity reference.
@@ -40,23 +45,80 @@ module Nokodown
       # Markdown syntax in raw TeX, after the backslashes that do not escape
       # it (an even run).
       TEX_SYNTAX = /(?<!\\)((?:\\\\)*+)(`|<(?=#{AUTOLINK_START.source})|\](?=[(\[]))/.freeze
+      NON_ASCII_WS = /[^ \t\n\r\f\v]/.freeze
+      ASCII_NEEDS_COLLAPSE = /[\t\n\r\f\v]|  /.freeze
+      ASCII_SPECIAL = /[\t\n\r\f\v\\`*_\]<]|  /.freeze
+      PLAIN_EMPH = /\*\*|\*|~~|`/.freeze
+      PLAIN_UNESC = /\\([\\`*_\[\]<>#|])/.freeze
+      UNLINK_IMG = /!\[[^\]]*\]\([^)]*\)/.freeze
+      UNLINK_LINK = /\[([^\]]*)\]\([^)]*\)/.freeze
 
       module_function
+
+      def ascii_blank?(string)
+        b0 = string.getbyte(0)
+        return true if b0.nil?
+        return false if b0 > 32
+        return true if string.bytesize == 1 && (b0 == 10 || b0 == 32 || b0 == 9 || b0 == 13 || b0 == 12 || b0 == 11)
+
+        !string.match?(NON_ASCII_WS)
+      end
 
       def collapse(string)
         string = string.delete(INVISIBLE) unless string.ascii_only?
         Dom.spaces_to_blanks(string).squeeze(" ")
       end
 
+      # Collapses whitespace in place on a mutable string owned by the caller.
+      def collapse!(string)
+        if string.ascii_only?
+          if string.match?(ASCII_NEEDS_COLLAPSE)
+            string.tr!(Dom::ASCII_SPACES, " ")
+            string.squeeze!(" ")
+          end
+          return string
+        end
+        collapse_non_ascii!(string)
+      end
+
+      def collapse_non_ascii!(string)
+        if string.encoding == Encoding::UTF_8 && string.valid_encoding?
+          string.force_encoding(Encoding::BINARY)
+          if string.include?(B_AD) || string.include?(B_200B) || string.include?(B_2060) || string.include?(B_FEFF)
+            string.gsub!(INVISIBLE_BYTES, "")
+          end
+          Dom.blank_utf8_bytes!(string, true)
+          string.squeeze!(" ")
+          return string.force_encoding(Encoding::UTF_8)
+        end
+        string.delete!(INVISIBLE)
+        result = Dom.spaces_to_blanks!(string)
+        result.squeeze!(" ")
+        result
+      end
+
+      # Collapses whitespace in place and escapes Markdown syntax on a caller-owned string.
+      def render_text!(string)
+        if string.ascii_only?
+          return string unless string.match?(ASCII_SPECIAL)
+
+          string.tr!(Dom::ASCII_SPACES, " ")
+          string.squeeze!(" ")
+          return escape(string)
+        end
+        escape(collapse_non_ascii!(string))
+      end
+
       def escape(string)
         return string unless string.match?(ESCAPABLE)
 
-        string = string.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)/, "\\\\\\\\")
-        string = string.gsub("`", "\\\\`")
-        string = string.gsub(/(?<!\s)\*|\*(?!\s)/, "\\\\*")
-        string = string.gsub(/(?<![\p{L}\p{N}\\])_|_(?![\p{L}\p{N}])/, "\\\\_")
-        string = string.gsub(/\](?=[(\[])/, "\\\\]")
-        string.gsub(AUTOLINK, "\\\\<")
+        string = string.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)/, "\\\\\\\\") if string.include?("\\")
+        string = string.gsub("`", "\\\\`") if string.include?("`")
+        string = string.gsub(/(?<!\s)\*|\*(?!\s)/, "\\\\*") if string.include?("*")
+        string = string.gsub(/(?<![\p{L}\p{N}\\])_|_(?![\p{L}\p{N}])/, "\\\\_") if string.include?("_")
+        string = string.gsub(/\](?=[(\[])/, "\\\\]") if string.include?("]")
+        string = string.gsub(AUTOLINK, "\\\\<") if string.include?("<")
+        string
       end
 
       # Raw TeX keeps its backslashes and braces, so "\\frac" or "\\{" reach a
@@ -74,6 +136,10 @@ module Nokodown
       # line; then each is escaped, so none is left to pair with a run on a
       # later line. Otherwise they open a code span and stay.
       def escape_line_starts(string)
+        unless string.include?("\n")
+          b0 = string.getbyte(0)
+          return string unless b0 == 35 || b0 == 62 || b0 == 126 || b0 == 96
+        end
         return string unless string.match?(LINE_START_SYNTAX)
 
         string.gsub(/^(#{'#'}{1,6})(?=\s|$)/) { "\\#{Regexp.last_match(1)}" }
@@ -88,6 +154,17 @@ module Nokodown
         string.strip
       end
 
+      def tidy!(string)
+        if blank_by_newline?(string)
+          string.gsub!(/\n[ \t]+/, "\n")
+          string.gsub!(/[ \t]+\n/, "\n")
+        end
+        string.squeeze!(" ") if string.include?("  ")
+        b0 = string.getbyte(0)
+        string.strip! if b0 && (b0 <= 32 || string.getbyte(-1) <= 32)
+        string
+      end
+
       def blank_by_newline?(string)
         string.include?("\n") &&
           (string.include?(" \n") || string.include?("\n ") || string.include?("\t\n") || string.include?("\n\t"))
@@ -97,8 +174,16 @@ module Nokodown
         tidy(string).gsub(/\s*\n\s*/, " ")
       end
 
+      def single_line!(string)
+        tidy!(string)
+        string.gsub!(/\s*\n\s*/, " ") if string.include?("\n")
+        string
+      end
+
       # Code with a backtick run too long to fence is written as text.
       def code_span(text)
+        return "`#{text}`" unless text.include?("`")
+
         longest = text.scan(/`+/).map(&:length).max || 0
         return escape(text) if longest >= MAX_BACKTICKS
 
@@ -247,9 +332,13 @@ module Nokodown
         # Most URLs hold none of the characters below and are written as they are.
         return url unless url.match?(DESTINATION_CHANGES)
 
-        url = encode_unsafe(url)
-        url = encode_scheme_entities(url) if url.include?("&") && !url.match?(SCHEME)
-        url = url.gsub("(", "%28").gsub(")", "%29") unless paired_parentheses?(url)
+        url = encode_unsafe(url) if url.match?(DESTINATION_UNSAFE)
+        if url.include?("&") && !url.start_with?("http://", "https://") && !url.match?(SCHEME)
+          url = encode_scheme_entities(url)
+        end
+        if (url.include?("(") || url.include?(")")) && !paired_parentheses?(url)
+          url = url.gsub("(", "%28").gsub(")", "%29")
+        end
         url
       end
 
@@ -268,9 +357,18 @@ module Nokodown
       # Every ")" closes an earlier "(", at most MAX_PARENTHESES deep.
       def paired_parentheses?(url)
         depth = 0
-        url.scan(/[()]/) do |paren|
-          depth += paren == "(" ? 1 : -1
-          return false if depth.negative? || depth > MAX_PARENTHESES
+        i = 0
+        len = url.bytesize
+        while i < len
+          b = url.getbyte(i)
+          if b == 40
+            depth += 1
+            return false if depth > MAX_PARENTHESES
+          elsif b == 41
+            depth -= 1
+            return false if depth.negative?
+          end
+          i += 1
         end
         depth.zero?
       end
@@ -286,16 +384,18 @@ module Nokodown
       # Markdown back to readable text: no images, link targets, emphasis or
       # escapes.
       def plain(markdown)
-        unlink(markdown).gsub(/\\([\\`*_\[\]<>#|])/, '\1').gsub(/\*\*|\*|~~|`/, "").strip
+        s = unlink(markdown)
+        s = s.gsub(PLAIN_UNESC, '\1') if s.include?("\\")
+        s = s.gsub(PLAIN_EMPH, "") if s.match?(/[*~`]/)
+        s.strip
       end
 
       # Markdown without images and link targets; link text stays.
       def unlink(markdown)
-        markdown.gsub(/!\[[^\]]*\]\([^)]*\)/, "").gsub(/\[([^\]]*)\]\([^)]*\)/, '\1')
-      end
-
-      def table_cell(text)
-        single_line(text).gsub("|", "\\|")
+        s = markdown
+        s = s.gsub(UNLINK_IMG, "") if s.include?("![")
+        s = s.gsub(UNLINK_LINK, '\1') if s.include?("](")
+        s
       end
     end
   end

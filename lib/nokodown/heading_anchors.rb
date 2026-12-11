@@ -13,11 +13,14 @@ module Nokodown
     # XPath, because Lexbor's CSS engine takes longer to match a list of tag names.
     HEADINGS = ".//h1|.//h2|.//h3|.//h4|.//h5|.//h6"
 
-    # Headings that are nothing but the name of a widget: "Feedback", "Table
-    # of contents". Reviews are only removed from product pages, where a
-    # section headed by them is the reviews widget, so naming them anywhere
-    # will do: "Ratings and reviews".
-    WIDGET_NAME = /\A(?:#{Patterns::PAGE_FURNITURE}|#{Patterns::SECONDARY})\z|#{Patterns::REVIEWS}/.freeze
+    ASCII_JUNK_FROM = "A-Z\x00-/:-@[-`{-\x7F"
+    UNICODE_WORDS = /[\p{L}\p{N}]+/.freeze
+    NON_UNICODE_ALNUM = /[^\p{L}\p{N}]/.freeze
+    WIDGET_FULL_FURNITURE = /\A#{Patterns::PAGE_FURNITURE}\z/.freeze
+    WIDGET_FULL_SECONDARY = /\A#{Patterns::SECONDARY}\z/.freeze
+    HEADING_SET = {
+      "h1" => true, "h2" => true, "h3" => true, "h4" => true, "h5" => true, "h6" => true
+    }.freeze
 
     module_function
 
@@ -37,14 +40,210 @@ module Nokodown
     # hold thousands of headings. Where headings are most of the page, or
     # telling which sections they open takes long, every element with an id
     # is read instead, which marks the same elements.
-    def mark(root, elements = Dom.elements(root))
-      headings = root.xpath(HEADINGS)
-      if headings.size * DENSE_HEADINGS <= elements.size
-        headings = headings.to_a
-        sections = sections(headings, root, [headings.size + elements.size / STEP_SHARE])
-        return if sections && mark_around_headings(headings, sections)
+    def mark(root, elements = nil, headings: nil, el_count: nil, removed_arr: nil, subtree_end: nil, shared_stats: nil)
+      if headings.nil?
+        heading_set = root.xpath(HEADINGS)
+        return false if heading_set.empty?
+
+        headings = heading_set.to_a
+      elsif headings.empty?
+        return false
       end
-      elements.each { |node| mark_anchor(node) if node.key?("id") }
+
+      if el_count
+        count = el_count
+      else
+        el_set = elements || root.xpath(Dom::ELEMENTS_XPATH)
+        count = el_set.size
+      end
+      if headings.size * DENSE_HEADINGS <= count
+        sections = sections(headings, root, [headings.size + count / STEP_SHARE])
+        if sections
+          marked = [false]
+          return marked[0] if mark_around_headings(headings, sections, marked, shared_stats)
+        end
+      end
+
+      marked = false
+      if elements
+        i = elements.first == root ? 1 : 0
+        len = elements.size
+        while i < len
+          if removed_arr && removed_arr[i]
+            i = subtree_end[i] + 1
+            next
+          end
+          node = elements[i]
+          marked = true if node.key?("id") && mark_anchor(node, shared_stats, i)
+          i += 1
+        end
+      else
+        (el_set || root.xpath(Dom::ELEMENTS_XPATH)).to_a.each do |node|
+          marked = true if node.key?("id") && mark_anchor(node, shared_stats)
+        end
+      end
+      marked
+    end
+
+    # Same marking as #mark, walking the element index recorded by Stats.
+    def mark_indexed(root, stats)
+      live_h = stats.heading_indices
+      return false if live_h.nil? || live_h.empty?
+
+      nodes = stats.nodes
+      names_arr = stats.names_arr
+      parent_idx = stats.parent_idx
+      subtree_end = stats.subtree_end
+      removed_arr = stats.removed_arr
+      chars_arr = stats.chars_arr
+      count = stats.surviving_el_count || (nodes.size - 1)
+
+      if live_h.size * DENSE_HEADINGS <= count
+        found_idx = []
+        found_kind = []
+        last_p = 0
+        left = live_h.size + count / STEP_SHARE
+        aborted = false
+        i = 0
+        hlen = live_h.size
+        while i < hlen
+          hi = live_h[i]
+          if nodes[hi].key?("id")
+            found_idx << hi
+            found_kind << 0
+          end
+          hse = subtree_end[hi]
+          if hse > hi
+            c = hi + 1
+            while c <= hse
+              if removed_arr && removed_arr[c]
+                c = subtree_end[c] + 1
+                next
+              end
+              if !HEADING_SET[names_arr[c]] && nodes[c].key?("id")
+                found_idx << c
+                found_kind << 0
+              end
+              c = subtree_end[c] + 1
+            end
+          end
+
+          pidx = parent_idx[hi]
+          if pidx != last_p
+            last_p = pidx
+            if pidx > 0 && !HEADING_SET[names_arr[pidx]]
+              gp = parent_idx[pidx]
+              unless gp > 0 && HEADING_SET[names_arr[gp]]
+                open_state = opening_at?(pidx, hi, names_arr, subtree_end, removed_arr, left)
+                if open_state.nil?
+                  aborted = true
+                  break
+                end
+                left = open_state[1]
+
+                if open_state[0] && nodes[pidx].key?("id")
+                  found_idx << pidx
+                  found_kind << hi
+                end
+              end
+            end
+          end
+          i += 1
+        end
+
+        unless aborted
+          return false if found_idx.empty?
+
+          if (sg = stats.shared_groups)
+            gid_map = stats.shared_member_gid_map
+            has_shared = if gid_map
+                           found_idx.any? { |c| gid_map[c] }
+                         else
+                           shared_set = {}
+                           sg.each_value { |members| members.each { |c| shared_set[c] = true } }
+                           found_idx.any? { |c| shared_set[c] }
+                         end
+            if has_shared
+              return mark(root, nodes, headings: live_h.map { |h| nodes[h] }, el_count: count,
+                          removed_arr: removed_arr, subtree_end: subtree_end, shared_stats: stats)
+            end
+          end
+
+          marked = false
+          j = 0
+          flen = found_idx.size
+          while j < flen
+            idx = found_idx[j]
+            kind = found_kind[j]
+            if kind == 0
+              marked = true if mark_candidate(nodes[idx], nodes[idx], chars_arr[idx])
+            elsif empty_before?(idx, kind, nodes, chars_arr, subtree_end, removed_arr)
+              marked = true if mark_candidate(nodes[idx], nodes[kind], chars_arr[kind])
+            end
+            j += 1
+          end
+          return marked
+        end
+      end
+
+      mark(root, nodes, headings: live_h.map { |h| nodes[h] }, el_count: count,
+           removed_arr: removed_arr, subtree_end: subtree_end,
+           shared_stats: stats.shared_groups ? stats : nil)
+    end
+
+    def opening_at?(pidx, hi, names_arr, subtree_end, removed_arr, left)
+      c = pidx + 1
+      while c < hi
+        if removed_arr && removed_arr[c]
+          c = subtree_end[c] + 1
+          next
+        end
+        return nil if (left -= 1) < 0
+        return [false, left] if HEADING_SET[names_arr[c]]
+
+        cse = subtree_end[c]
+        return [false, left] if cse > c && has_live_child?(c, cse, subtree_end, removed_arr)
+
+        c = cse + 1
+      end
+      [true, left]
+    end
+
+    def has_live_child?(idx, se, subtree_end, removed_arr)
+      return true unless removed_arr
+
+      d = idx + 1
+      while d <= se
+        return true unless removed_arr[d]
+
+        d = subtree_end[d] + 1
+      end
+      false
+    end
+
+    def empty_before?(idx, heading_idx, nodes, chars_arr, subtree_end, removed_arr)
+      c = idx + 1
+      while c < heading_idx
+        if removed_arr && removed_arr[c]
+          c = subtree_end[c] + 1
+          next
+        end
+        return false if chars_arr[c] != 0 || !nodes[c].content.strip.empty?
+
+        c = subtree_end[c] + 1
+      end
+      true
+    end
+
+    def mark_candidate(target, label_node, label_chars)
+      return false if label_chars == 0
+
+      lbl = Dom.text(label_node)
+      txt = compact(lbl)
+      return false if txt.empty? || !id_matches?(target["id"], txt) || junk?(lbl)
+
+      target[Dom::ANCHOR] = "1"
+      true
     end
 
     # A heading's parent has a label only when the heading opens its section,
@@ -58,17 +257,21 @@ module Nokodown
     def sections(headings, root, left)
       sections = []
       last = root
-      headings.each_with_index do |heading, index|
+      index = 0
+      len = headings.size
+      while index < len
+        heading = headings[index]
         parent = heading.parent
-        next if parent == last
+        if parent != last
+          last = parent
+          if parent != root && labelled_apart?(parent, root)
+            opening = opening?(heading, parent, left)
+            return if opening.nil?
 
-        last = parent
-        next if parent == root || !labelled_apart?(parent, root)
-
-        opening = opening?(heading, parent, left)
-        return if opening.nil?
-
-        sections << [index, parent] if opening
+            sections << [index, parent] if opening
+          end
+        end
+        index += 1
       end
       sections
     end
@@ -83,21 +286,33 @@ module Nokodown
     # Where a listed element is not, which takes no reading of the id,
     # nothing is read and false is returned, so every element with an id is
     # read instead. A copy listed alone is marked as in document order.
-    def mark_around_headings(headings, sections)
+    def mark_around_headings(headings, sections, marked = nil, shared_stats = nil)
       sections << [headings.size]
       at = 0
       found = []
-      headings.each_with_index do |heading, index|
+      index = 0
+      len = headings.size
+      next_section = sections[0][0]
+      while index < len
+        heading = headings[index]
         mark_around(heading, found)
-        next unless sections[at][0] == index
-
-        parent = sections[at][1]
-        at += 1
-        found << parent if parent.key?("id")
+        if next_section == index
+          parent = sections[at][1]
+          at += 1
+          next_section = sections[at][0]
+          found << parent if parent.key?("id")
+        end
+        index += 1
       end
+      return true if found.empty?
       return false if found.any? { |node| node.attribute("id").parent != node }
 
-      found.each { |node| mark_anchor(node) }
+      idx = 0
+      flen = found.size
+      while idx < flen
+        marked[0] = true if mark_anchor(found[idx], shared_stats) && marked
+        idx += 1
+      end
       true
     end
 
@@ -110,8 +325,48 @@ module Nokodown
       end
     end
 
-    def mark_anchor(node)
-      node[Dom::ANCHOR] = "1" if anchor?(node)
+    def mark_anchor(node, shared_stats = nil, node_idx = nil)
+      return false unless anchor?(node)
+
+      if shared_stats && (sg = shared_stats.shared_groups) && Dom::FORMATTING.include?(node.name)
+        nodes = shared_stats.nodes
+        gid_map = shared_stats.shared_member_gid_map
+        gid = nil
+        if gid_map
+          if node_idx
+            gid = gid_map[node_idx]
+          else
+            probe_key = shared_stats.lazy_keys ? Dom::FUSED_KEY : Dom::KEY
+            kv = node[probe_key]
+            if kv
+              ki = kv.to_i
+              gid = gid_map[ki] if ki > 0 && kv == (Dom::KEY_STRINGS[ki] || ki.to_s)
+            end
+          end
+        end
+        if gid && (members = sg[gid])
+          first_live = members.find { |c| shared_stats.live_index?(c) }
+          # Only an anchor written on the first live copy survives Dom.assign_keys.
+          nodes[gid][Dom::ANCHOR] = "1" if first_live && (node_idx ? node_idx == first_live : nodes[first_live] == node)
+        elsif !gid_map
+          matched = false
+          sg.each do |g, members|
+            idx = members.find { |c| nodes[c] == node }
+            next unless idx
+
+            matched = true
+            first_live = members.find { |c| shared_stats.live_index?(c) }
+            nodes[g][Dom::ANCHOR] = "1" if idx == first_live
+            break
+          end
+          node[Dom::ANCHOR] = "1" unless matched
+        else
+          node[Dom::ANCHOR] = "1"
+        end
+      else
+        node[Dom::ANCHOR] = "1"
+      end
+      true
     end
 
     def labelled_apart?(section, root)
@@ -133,6 +388,7 @@ module Nokodown
       back = heading.previous_element
       ahead = parent.child
       loop do
+        ahead = ahead.next while ahead && ahead.type == Stats::COMMENT_NODE
         return nil if (left[0] -= 1).negative?
 
         if ahead
@@ -140,7 +396,10 @@ module Nokodown
           return false if Dom.heading?(ahead)
 
           inner = ahead.element? ? ahead.child : nil
-          return false if inner && (inner.element? || inner.next&.element?)
+          inner = inner.next while inner && inner.type == Stats::COMMENT_NODE
+          inner_next = inner&.next
+          inner_next = inner_next.next while inner_next && inner_next.type == Stats::COMMENT_NODE
+          return false if inner && (inner.element? || inner_next&.element?)
 
           ahead = inner ? nil : ahead.next
         end
@@ -156,7 +415,26 @@ module Nokodown
       return false if label.nil? || junk?(label)
 
       text = compact(label)
-      !text.empty? && variants(node["id"]).any? { |variant| compact(variant) == text }
+      !text.empty? && id_matches?(node["id"], text)
+    end
+
+    def id_matches?(id, text)
+      return true if compact(id) == text
+
+      if id.match?(COUNTER)
+        no_counter = id.sub(COUNTER, "")
+        return true if compact(no_counter) == text
+      end
+      return false unless id.match?(PREFIX)
+
+      no_prefix = id.sub(PREFIX, "")
+      return true if compact(no_prefix) == text
+
+      if no_prefix.match?(COUNTER)
+        no_both = no_prefix.sub(COUNTER, "")
+        return compact(no_both) == text
+      end
+      false
     end
 
     # A junk label's anchor names the widget under it, which goes too; keeping
@@ -164,11 +442,20 @@ module Nokodown
     # permalink the anchor markup adds ("¶", "#", a zero-width space) would
     # keep the anchored patterns from matching.
     def junk?(label)
-      words = label.downcase.scan(/[\p{L}\p{N}]+/)
-      phrase = words.join(" ")
+      if label.ascii_only?
+        phrase = label.tr(ASCII_JUNK_FROM, "a-z ")
+        phrase.squeeze!(" ")
+        phrase.strip!
+      else
+        phrase = label.downcase.scan(UNICODE_WORDS).join(" ")
+      end
       return true if phrase.match?(Patterns::NOISE_HEADING) || phrase.match?(Patterns::BOILERPLATE_TEXT)
 
-      words.join("-").match?(WIDGET_NAME)
+      slug = phrase.tr(" ", "-")
+      return true if Patterns.furniture?(slug) && slug.match?(WIDGET_FULL_FURNITURE)
+      return true if Patterns.secondary?(slug) && slug.match?(WIDGET_FULL_SECONDARY)
+
+      slug.match?(Patterns::REVIEWS)
     end
 
     # The heading itself, a wiki's headline span inside it, or the heading
@@ -190,14 +477,15 @@ module Nokodown
       node.first_element_child.nil? && node.content.strip.empty?
     end
 
-    # A one-letter prefix ("h-", "s-") and a counter for repeated headings.
-    def variants(id)
-      [id, id.sub(PREFIX, "")].flat_map { |variant| [variant, variant.sub(COUNTER, "")] }
-    end
-
     # Slugifiers differ in how they treat case, accents, apostrophes and spaces.
     def compact(string)
-      string.unicode_normalize(:nfkd).downcase.gsub(/[^\p{L}\p{N}]/, "")
+      if string.ascii_only?
+        out = string.downcase
+        out.delete!("^a-z0-9")
+        return out
+      end
+
+      string.unicode_normalize(:nfkd).downcase.gsub(NON_UNICODE_ALNUM, "")
     end
   end
 end
