@@ -575,9 +575,9 @@ module Nokodown
         end
 
         root_bytes = root_superset_bytes(root)
-        has_long_s = root_has_long_s?(root_bytes)
-        has_pub = root_bytes.match?(ASCII_DIGIT_BYTES) && has_stray_pub?(root_bytes, has_long_s)
-        has_follow = has_stray_follow?(root_bytes, has_long_s) && root_bytes.match?(STRAY_SOCIAL_BYTES)
+        has_fold_chars = root_has_fold_chars?(root_bytes)
+        has_pub = root_bytes.match?(ASCII_DIGIT_BYTES) && has_stray_pub?(root_bytes, has_fold_chars)
+        has_follow = has_stray_follow?(root_bytes, has_fold_chars) && root_bytes.match?(STRAY_SOCIAL_BYTES)
         return unless has_pub || has_follow
         return remove_stray_lines_dom(root, selector_order: selector_order?) if root_streamed?(root) || selector_order?
         if unnumbered_detached? && unnumbered_stray_hit?(has_pub, has_follow)

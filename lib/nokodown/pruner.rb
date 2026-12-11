@@ -23,8 +23,9 @@ module Nokodown
       \A[\t\n\v\f\r\ \0\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*
       (?>(?:read|more|related|see|also|don|recommended|must|watch|trending|popular))
     /xi.freeze
-    LONG_S_BYTES = Regexp.new("\xC5\xBF".b, Regexp::NOENCODING)
+    FOLD_CHAR_BYTES = Regexp.new("\xC5\xBF|\xEF\xAC[\x80-\x86]".b, Regexp::NOENCODING)
     B_BF = "\xBF".b.freeze
+    B_LIGATURE = "\xEF\xAC".b.freeze
     B_A9 = "\xA9".b.freeze
     B_LP = "(".b.freeze
     B_AMP = "&".b.freeze
@@ -239,7 +240,7 @@ module Nokodown
         @stats_stale = false
         @root_raw_bytes = nil
         @root_bytes_dirty = true
-        @root_has_long_s = nil
+        @root_has_fold_chars = nil
         @root_idx = nil
         @root_end = nil
         @root_in_code = false
@@ -383,7 +384,7 @@ module Nokodown
       c = root.content
       c.force_encoding(Encoding::BINARY)
       @root_bytes_dirty = false
-      @root_has_long_s = nil
+      @root_has_fold_chars = nil
       @root_raw_bytes = c
     end
 
@@ -393,31 +394,35 @@ module Nokodown
       @root_raw_bytes || root_bytes_for(root)
     end
 
-    def root_has_long_s?(bytes)
+    def root_has_fold_chars?(bytes)
       if bytes.equal?(@root_raw_bytes)
-        return @root_has_long_s unless @root_has_long_s.nil?
+        return @root_has_fold_chars unless @root_has_fold_chars.nil?
 
-        return @root_has_long_s = bytes.include?(B_BF) && bytes.match?(LONG_S_BYTES)
+        return @root_has_fold_chars = fold_chars_in?(bytes)
       end
-      bytes.include?(B_BF) && bytes.match?(LONG_S_BYTES)
+      fold_chars_in?(bytes)
+    end
+
+    def fold_chars_in?(bytes)
+      (bytes.include?(B_BF) || bytes.include?(B_LIGATURE)) && bytes.match?(FOLD_CHAR_BYTES)
     end
 
     def has_related_words?(bytes)
-      return true if root_has_long_s?(bytes)
+      return true if root_has_fold_chars?(bytes)
 
       RELATED_ROOT_LITERALS.any? { |re| bytes.match?(re) }
     end
 
-    def has_stray_pub?(bytes, has_long_s)
-      has_long_s || bytes.match?(STRAY_PUB_1) || bytes.match?(STRAY_PUB_2) || bytes.match?(STRAY_PUB_3)
+    def has_stray_pub?(bytes, has_fold_chars)
+      has_fold_chars || bytes.match?(STRAY_PUB_1) || bytes.match?(STRAY_PUB_2) || bytes.match?(STRAY_PUB_3)
     end
 
-    def has_stray_follow?(bytes, has_long_s)
-      has_long_s || bytes.match?(STRAY_FOLLOW_PRONOUN_BYTES)
+    def has_stray_follow?(bytes, has_fold_chars)
+      has_fold_chars || bytes.match?(STRAY_FOLLOW_PRONOUN_BYTES)
     end
 
     def has_copyright_bytes?(bytes)
-      return true if root_has_long_s?(bytes)
+      return true if root_has_fold_chars?(bytes)
       return true if bytes.include?(B_A9) && bytes.match?(COPYRIGHT_SIGN_BYTES)
       return true if bytes.match?(COPYRIGHT_RESERVED_BYTES) && bytes.match?(COPYRIGHT_RIGHTS_BYTES)
 
@@ -468,7 +473,7 @@ module Nokodown
           raw = root.content
           @root_raw_bytes = raw.b
           @root_bytes_dirty = false
-          @root_has_long_s = nil
+          @root_has_fold_chars = nil
           Dom.squish!(raw).length
         end
       links_before = nil
@@ -478,7 +483,7 @@ module Nokodown
           raw = root.content
           @root_raw_bytes = raw.b
           @root_bytes_dirty = false
-          @root_has_long_s = nil
+          @root_has_fold_chars = nil
           text_before = Dom.squish!(raw).length
         end
         if inside_a || !links_before.nil?
@@ -501,7 +506,7 @@ module Nokodown
         raw = root.content
         @root_raw_bytes = raw.b
         @root_bytes_dirty = false
-        @root_has_long_s = nil
+        @root_has_fold_chars = nil
         text_after = Dom.squish!(raw).length
         if defer_before && text_before.nil?
           if text_after >= @min_conditional_share * content_length
@@ -845,7 +850,7 @@ module Nokodown
     def with_indexed_root(root)
       return yield if @root_idx && @stats && @stats.nodes[@root_idx] == root
 
-      prev = [@stats, @root_idx, @root_end, @root_in_code, @root_raw_bytes, @root_bytes_dirty, @root_has_long_s]
+      prev = [@stats, @root_idx, @root_end, @root_in_code, @root_raw_bytes, @root_bytes_dirty, @root_has_fold_chars]
       prev_stats = @stats
       @stats = Stats.new(root, indexed: true)
       if prev_stats
@@ -859,11 +864,11 @@ module Nokodown
       @root_in_code = Dom.in_code?(root)
       @root_raw_bytes = nil
       @root_bytes_dirty = true
-      @root_has_long_s = nil
+      @root_has_fold_chars = nil
       yield
     ensure
       if prev
-        @stats, @root_idx, @root_end, @root_in_code, @root_raw_bytes, @root_bytes_dirty, @root_has_long_s = prev
+        @stats, @root_idx, @root_end, @root_in_code, @root_raw_bytes, @root_bytes_dirty, @root_has_fold_chars = prev
       end
     end
 

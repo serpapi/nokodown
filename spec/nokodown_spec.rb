@@ -361,6 +361,13 @@ RSpec.describe Nokodown do
 
       extract(html).should include("```python\nprint(x)\n```")
     end
+
+    it "drops a dateline spelled with a ligature as it drops one spelled with plain letters" do
+      html = "<article><h1>Bearings</h1>#{prose}#{prose}<p>Poﬆed 3 March 2024</p>#{prose}</article>"
+
+      extract(html).should_not include("Poﬆed")
+      extract(html.sub("Poﬆed", "Posted")).should_not include("Posted")
+    end
   end
 
   describe "main_content: false" do
