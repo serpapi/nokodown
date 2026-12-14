@@ -63,6 +63,14 @@ module Nokodown
       heading_words.include?(text.scan(WORD).map(&:downcase))
     end
 
+    def read_heading_words
+      @heading_words || @headings.call
+    end
+
+    def cache_heading_words(words)
+      @heading_words ||= words
+    end
+
     private
 
     def heading_start?(text)
@@ -117,7 +125,10 @@ module Nokodown
     end
 
     def key(text)
-      text.to_s.downcase.scan(WORD).join
+      s = text.to_s
+      return s.downcase.delete("^a-z0-9") if s.ascii_only?
+
+      s.downcase.scan(WORD).join
     end
   end
 end

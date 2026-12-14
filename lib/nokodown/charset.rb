@@ -30,7 +30,9 @@ module Nokodown
       Rar!\x1A\x07|\x7FELF|\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1|RIFF.{4}(?:WEBP|WAVE|AVI\x20)|OggS\x00|wOF[F2]|\x00\x00\x00.ftyp)
     /mnx.freeze
     # ESC is left out: ISO-2022-JP text shifts with it.
-    CONTROL_BYTES = "\x00-\x08\x0E-\x1A\x1C-\x1F"
+    CONTROL_BYTES = "\x00-\x08\x0E-\x1A\x1C-\x1F".b.freeze
+    CONTROL_OR_BOM_BYTES = "\x00-\x08\x0E-\x1A\x1C-\x1F\xEF".b.freeze
+    BINARY_SIG_BYTES = 32
     BINARY_SAMPLE = 4096
     BINARY_SHARE = 0.03
 
@@ -104,10 +106,12 @@ module Nokodown
       return false unless html.encoding.ascii_compatible?
 
       bytes = html.b
-      return false if UTF16_BOMS.each_key.any? { |bom| bytes.start_with?(bom) }
-      return true if bytes.byteslice(0, BINARY_SAMPLE).match?(BINARY_SIGNATURE)
+      b0 = bytes.getbyte(0)
+      return false if (b0 == 0xFF && bytes.getbyte(1) == 0xFE) || (b0 == 0xFE && bytes.getbyte(1) == 0xFF)
+      return true if b0 && b0 != 60 && bytes.byteslice(0, BINARY_SIG_BYTES).match?(BINARY_SIGNATURE)
 
-      bytes.count(CONTROL_BYTES) > bytes.bytesize * BINARY_SHARE && !utf16?(bytes.byteslice(0, BINARY_SAMPLE))
+      bytes.count(CONTROL_BYTES) > bytes.bytesize * BINARY_SHARE &&
+        !utf16?(bytes.byteslice(0, BINARY_SAMPLE))
     end
 
     def utf16?(sample)
@@ -123,9 +127,38 @@ module Nokodown
       bom?(html.b) ? html.delete("\uFEFF") : html
     end
 
+    # Returns UTF-8 HTML, or nil if the bytes look like a binary file.
+    def prepare_utf8(html)
+      enc = html.encoding
+      if enc.ascii_compatible?
+        bytes = html.b
+        b0 = bytes.getbyte(0)
+        unless (b0 == 0xFF && bytes.getbyte(1) == 0xFE) || (b0 == 0xFE && bytes.getbyte(1) == 0xFF)
+          return nil if b0 && b0 != 60 && bytes.byteslice(0, BINARY_SIG_BYTES).match?(BINARY_SIGNATURE)
+
+          c = bytes.count(CONTROL_OR_BOM_BYTES)
+          if c == 0
+            if enc == Encoding::UTF_8
+              return html.valid_encoding? ? html : html.scrub("")
+            end
+          elsif c > bytes.bytesize * BINARY_SHARE &&
+                bytes.count(CONTROL_BYTES) > bytes.bytesize * BINARY_SHARE &&
+                !utf16?(bytes.byteslice(0, BINARY_SAMPLE))
+            return nil
+          end
+        end
+      end
+      utf8(html)
+    end
+
     def bom?(bytes)
-      start = bytes.index(BOM_LEAD)
-      !start.nil? && !bytes.index(UTF8_BOM, start).nil?
+      pos = 0
+      while (s = bytes.index(BOM_LEAD, pos))
+        return true if bytes.getbyte(s + 1) == 0xBB && bytes.getbyte(s + 2) == 0xBF
+
+        pos = s + 1
+      end
+      false
     end
 
     # GBK's euro sign, 0x80, is not a GB18030 character.

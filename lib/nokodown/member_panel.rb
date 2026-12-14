@@ -13,6 +13,7 @@ module Nokodown
     NAME_CLASS = /user-?name|(?<![a-z])(?:name|author|poster)(?![\w-])/.freeze
     ITEMPROPS = %w[author name].freeze
     STAMPS = "time, [datetime], [class]"
+    STAMPS_IS = ":is(time, [datetime], [class])"
     DATE_CLASS = /date|time/.freeze
     # Dates that date the member, not the post.
     MEMBER_DATE = /\b(?:joined|join\s?date|member\ssince|registered|last\s(?:seen|active|visit)|local\stime)\b/i.freeze
@@ -30,38 +31,94 @@ module Nokodown
       Dom.signature(node).match?(Patterns::MEMBER_PANEL)
     end
 
+    def panel_for?(classes, id, has_anchors, node)
+      return false if classes.nil? && id.nil?
+
+      name_id = id && (!has_anchors || !node.key?(Dom::ANCHOR)) ? id : nil
+      sig = if name_id.nil?
+              classes.nil? ? "" : Dom.class_signature(classes)
+            else
+              Dom.signature_for(classes, name_id)
+            end
+      !sig.empty? && sig.match?(Patterns::MEMBER_PANEL)
+    end
+
     # A panel with no name, a block of stats, is removed whole. In a post
     # PostAttribution writes a line for, the panel's line is a second one,
     # which goes with the header once the content is selected.
-    def reduce(panel)
-      name = name(panel)
-      if name && !bylined?(panel, name)
-        line = line(panel.document, name, date(panel, name))
+    def reduce(panel, key_match: false, streamed: false)
+      name = name(panel, streamed: streamed)
+      inserted = false
+      if name && !bylined?(panel, name, key_match: key_match)
+        line = line(panel.document, name, date(panel, name, key_match: key_match, streamed: streamed))
         line[PostAttribution::REPLACED] = "" if panel.key?(PostAttribution::REPLACED)
         panel.add_previous_sibling(line)
+        inserted = true
       end
       panel.remove
+      inserted
     end
 
     # The post beside the panel may open with a line naming the poster
     # already, as phpBB's "by name » date" does.
-    def bylined?(panel, name)
+    def bylined?(panel, name, key_match: false)
       by_name = /(?:\A|\s)#{BY}#{Regexp.escape(name)}(?!\w)/i
-      panel.parent.element_children.any? do |sibling|
-        Dom.key(sibling) != Dom.key(panel) && Dom.text(sibling)[0, MAX_HEAD].match?(by_name)
+      panel_key = Dom.key(panel) if key_match
+      sibling = panel.parent.first_element_child
+      while sibling
+        diff = key_match ? Dom.key(sibling) != panel_key : sibling != panel
+        return true if diff && Dom.text(sibling)[0, MAX_HEAD].match?(by_name)
+
+        sibling = sibling.next_element
       end
+      false
     end
 
-    def name(panel)
-      holders = panel.css(HOLDERS).select { |node| name_holder?(node) }
-      # A holder around another ("avatar-username" around "username") can
-      # hold the name twice, as responsive copies.
-      holders.reject! { |holder| holder.css(HOLDERS).any? { |node| name_holder?(node) } }
-      holders.map { |holder| name_text(holder) }.compact.first || link_name(panel)
+    def name(panel, streamed: false)
+      if streamed
+        holders = panel.css(HOLDERS).select { |node| name_holder?(node) }
+        holders.reject! { |holder| holder.css(HOLDERS).any? { |node| name_holder?(node) } }
+        return holders.filter_map { |holder| name_text(holder) }.first || link_name(panel)
+      end
+
+      found = find_innermost_name(panel)
+      return found if found.is_a?(String)
+
+      link_name(panel)
+    end
+
+    # Returns the first innermost name holder's text, true if a holder had no
+    # usable name, or false if none was found.
+    def find_innermost_name(node)
+      any_holder = false
+      child = node.first_element_child
+      while child
+        if (child.key?("itemprop") || child.key?("class")) && name_holder?(child)
+          sub = find_innermost_name(child)
+          return sub if sub.is_a?(String)
+
+          unless sub
+            text = name_text(child)
+            return text if text
+          end
+          any_holder = true
+          child = child.next_element
+          next
+        end
+        sub = find_innermost_name(child)
+        return sub if sub.is_a?(String)
+
+        any_holder = true if sub
+        child = child.next_element
+      end
+      any_holder
     end
 
     def name_holder?(node)
-      node["itemprop"].to_s.split.any? { |prop| ITEMPROPS.include?(prop) } || Dom.signature(node).match?(NAME_CLASS)
+      ip = node["itemprop"]
+      return true if ip && ip.split.any? { |prop| ITEMPROPS.include?(prop) }
+
+      Dom.signature(node).match?(NAME_CLASS)
     end
 
     # A holder may hold the member's badges too; the profile link is the name.
@@ -80,14 +137,15 @@ module Nokodown
     end
 
     def first_link(node)
-      node.css("a[href]").find { |link| Dom.text(link).match?(LETTER) }
+      node.css_impl("a[href]").to_a.find { |link| Dom.text(link).match?(LETTER) }
     end
 
-    def date(panel, name)
-      panel.css(STAMPS).each do |stamp|
+    def date(panel, name, key_match: false, streamed: false)
+      stamps = streamed ? panel.css(STAMPS).to_a : panel.css_impl(STAMPS_IS).to_a
+      stamps.each do |stamp|
         next unless stamp?(stamp)
 
-        text = Dom.text(widened(stamp, panel, name))
+        text = Dom.text(widened(stamp, panel, name, key_match: key_match))
         return text if date_text?(text, name) && !text.match?(MEMBER_DATE)
       end
       nil
@@ -102,8 +160,13 @@ module Nokodown
 
     # The outermost element around the date that stops short of the name,
     # so the line keeps the verb: "answered Jan 4, 2024".
-    def widened(stamp, panel, name)
-      stamp = stamp.parent while Dom.key(stamp.parent) != Dom.key(panel) && date_text?(Dom.text(stamp.parent), name)
+    def widened(stamp, panel, name, key_match: false)
+      if key_match
+        panel_key = Dom.key(panel)
+        stamp = stamp.parent while Dom.key(stamp.parent) != panel_key && date_text?(Dom.text(stamp.parent), name)
+      else
+        stamp = stamp.parent while stamp.parent != panel && date_text?(Dom.text(stamp.parent), name)
+      end
       stamp
     end
 

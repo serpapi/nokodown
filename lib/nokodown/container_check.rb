@@ -14,10 +14,62 @@ module Nokodown
     PLAYER_CLASS = /media/.freeze
     PLAYERS = "video, audio"
     EMBEDS = "object, embed, iframe"
+    AD_LEN_MASK = 0b10111110111100
+    NON_ASCII_WS = /[^\t\n\v\f\r \0]/.freeze
+
+    module SharedChecks
+      private
+
+      def raw_content
+        @raw_content ||= @node.content
+      end
+
+      def text
+        @text ||= Dom.squish(raw_content)
+      end
+
+      def blank_content?(str)
+        return true if str.empty?
+        return !str.match?(NON_ASCII_WS) if str.ascii_only?
+
+        Dom.squish(str).empty?
+      end
+
+      def single_element_items?
+        ch = @node.first_element_child
+        while ch
+          fc = ch.first_element_child
+          return false if fc && fc.next_element
+
+          ch = ch.next_element
+        end
+        true
+      end
+
+      def has_video_embed?(embeds)
+        embeds.any? do |embed|
+          embed.attribute_nodes.any? { |attr| Preprocessor.video_embed?(attr.value) }
+        end
+      end
+
+      def density(selector, extra = 0)
+        return 0.0 if text_empty?
+
+        sum = extra
+        @node.css_impl(selector).each do |child|
+          c = child.content
+          sum += Dom.squish!(c).length unless c.empty?
+        end
+        sum.fdiv(text.length)
+      end
+    end
+    include SharedChecks
+
 
     def initialize(node, content_length, paragraph_keys, memo = {})
       @node = node
-      @text = Dom.text(node)
+      @raw_content = nil
+      @text = nil
       @content_length = content_length
       @paragraph_keys = paragraph_keys
       @memo = memo
@@ -31,21 +83,41 @@ module Nokodown
     def remove?
       return false if majority? || forum_post?
 
-      tables, code = Dom.ancestors_named(@node, "table", "code", "pre").partition { |ancestor| ancestor.name == "table" }
+      ancestors = Dom.ancestors_named(@node, "table", "code", "pre")
+      tables, code = ancestors.partition { |ancestor| ancestor.name == "table" }
       return false if code.any? || data_table_involved?(tables)
       return true if weight.negative?
-      return false if @text.count(",") >= 10 || video_embed?
-      return true if @text.match?(AD_WORDS) || @text.match?(LOADING_WORDS)
+      return false if raw_content.count(",") >= 10 || video_embed?
+      return true if ad_or_loading_word?
 
       suspicious? && !image_gallery?
     end
 
     private
 
+    def node_name
+      @name ||= @node.name
+    end
+
     # Page builders (Elementor, Divi) wrap whole articles in "widget" and
     # "module" containers; class weight alone must not delete the article.
     def majority?
-      @text.length > @content_length * 0.5
+      limit = @content_length * 0.5
+      return false if raw_content.bytesize <= limit
+
+      text.length > limit
+    end
+
+    def text_empty?
+      @text ? @text.empty? : blank_content?(raw_content)
+    end
+
+    # Longest AD_WORDS / LOADING_WORDS match is 13 characters ("advertisement").
+    def ad_or_loading_word?
+      return false if Dom.squishes_longer?(raw_content, 16)
+
+      t = text
+      !t.empty? && (t.match?(AD_WORDS) || t.match?(LOADING_WORDS))
     end
 
     # "media" in a class is Readability's sign of social-media widgets, but on
@@ -55,9 +127,10 @@ module Nokodown
     end
 
     def data_table_involved?(outer_tables)
-      return true if (@node.name == "table" && data_table?(@node)) || holders_of_data_tables.include?(Dom.key(@node))
+      key = Dom.key(@node)
+      return true if (node_name == "table" && data_table?(@node)) || holders_of_data_tables.include?(key)
 
-      outer_tables.any? { |table| data_table?(table) }
+      outer_tables ? outer_tables.any? { |table| data_table?(table) } : false
     end
 
     def holders_of_data_tables
@@ -86,7 +159,7 @@ module Nokodown
       return true if Dom.thread_post?(@node)
 
       post = @node.ancestors.find { |ancestor| ancestor.element? && Dom.thread_post?(ancestor) }
-      !post.nil? && @text.length >= post_length(post) * POST_BODY_SHARE
+      !post.nil? && text.length >= post_length(post) * POST_BODY_SHARE
     end
 
     # Native players the preprocessor kept play a file, so they are content.
@@ -112,9 +185,7 @@ module Nokodown
     def video_embed?
       return true if player?
 
-      embeds.any? do |embed|
-        embed.attribute_nodes.any? { |attribute| Preprocessor.video_embed?(attribute.value) }
-      end
+      has_video_embed?(embeds)
     end
 
     def suspicious?
@@ -138,7 +209,9 @@ module Nokodown
     end
 
     def short_with_links?
-      @text.length < 25 && !list? && !figure_child? && density(HEADINGS) < 0.9 &&
+      return false if Dom.squishes_longer?(raw_content, 24)
+
+      text.length < 25 && !list? && !figure_child? && heading_density < 0.9 &&
         (images.zero? || images > 2) && link_density.positive?
     end
 
@@ -148,50 +221,45 @@ module Nokodown
 
     def suspicious_embeds?
       count = embeds.size
-      (count == 1 && @text.length < 75) || count > 1
+      count > 1 || (count == 1 && !Dom.squishes_longer?(raw_content, 74) && text.length < 75)
     end
 
-    # No text in the container's own runs or in any text container. A child
-    # holding text answers before the subtree is searched.
+    # PARAGRAPH_BREAKERS is a subset of TEXTISH_NAMES, so any non-blank text
+    # is either own text or inside a TEXTISH descendant.
     def no_text_containers?
-      return false unless images.zero?
-      return true if @text.empty?
-      return false unless own_text_length.zero?
-
-      child = @node.first_element_child
-      while child
-        return false if TEXTISH_NAMES.include?(child.name) && !Dom.text(child).empty?
-
-        child = child.next_element
-      end
-      @node.css(TEXTISH).all? { |container| Dom.text(container).empty? }
+      images.zero? && text_empty?
     end
 
     # Galleries survive as long as every list item is a single image.
     def image_gallery?
-      list? && @node.element_children.none? { |item| item.element_children.size > 1 } && images == list_items
+      list? && images == list_items && single_element_items?
     end
 
     def paragraphs
-      @paragraphs ||= @node.css("p").size + @node.css("div").count { |div| @paragraph_keys.include?(Dom.key(div)) }
+      @paragraphs ||=
+        @node.css("p").size + @node.css("div").count { |div| @paragraph_keys.include?(Dom.key(div)) }
     end
 
     def embeds
-      @embeds ||= none_in_root?(EMBEDS) ? [] : @node.css(EMBEDS)
+      @embeds ||=
+        none_in_root?(EMBEDS) ? [] : @node.css(EMBEDS)
     end
 
     def list_items
-      @list_items ||= none_in_root?("li") ? 0 : @node.css("li").size
+      @list_items ||=
+        none_in_root?("li") ? 0 : @node.css("li").size
     end
 
     def images
-      @images ||= none_in_root?("img") ? 0 : @node.css("img").size
+      @images ||=
+        none_in_root?("img") ? 0 : @node.css("img").size
     end
 
     def list?
       return @list if defined?(@list)
 
-      @list = %w[ul ol].include?(@node.name) || density("ul, ol") > 0.9
+      name = node_name
+      @list = name == "ul" || name == "ol" || density("ul, ol") > 0.9
     end
 
     def figure_child?
@@ -202,24 +270,29 @@ module Nokodown
 
     def link_density
       @link_density ||= begin
-        linked = @node.css("a").sum do |anchor|
-          weight = anchor["href"].to_s.start_with?("#") ? Stats::FRAGMENT_LINK_WEIGHT : 1.0
-          Dom.text(anchor).length * weight
+        if text_empty?
+          0.0
+        else
+          linked = @node.css_impl("a").to_a.sum do |anchor|
+            c = anchor.content
+            next 0.0 if c.empty?
+
+            len = Dom.squish!(c).length
+            next 0.0 if len == 0
+
+            href = anchor["href"]
+            w = href && href.getbyte(0) == 35 ? Stats::FRAGMENT_LINK_WEIGHT : 1.0
+            len * w
+          end
+          linked.to_f / text.length
         end
-        @text.empty? ? 0.0 : linked / @text.length
       end
     end
 
-    def density(selector, extra = 0)
-      return 0.0 if @text.empty?
+    def heading_density
+      return 0.0 if text_empty?
 
-      (@node.css(selector).sum { |child| Dom.text(child).length } + extra).fdiv(@text.length)
-    end
-
-    # Readability wraps a container's loose text in <p>, which then counts as text.
-    def own_text_length
-      loose = Dom.children(@node).reject { |child| child.element? && Dom::PARAGRAPH_BREAKERS.include?(child.name) }
-      Dom.squish(loose.map(&:content).join).length
+      density(HEADINGS)
     end
   end
 end

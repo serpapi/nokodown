@@ -193,6 +193,11 @@ module Nokodown
       @page = parse(urls.resolve(url)) if url
     end
 
+    # Whether #call could possibly find teasers in content, before cleaning.
+    def possible?(content = [@body])
+      !(@page.nil? || home? || index? || later_page? || !titled_after_text?(content))
+    end
+
     # content: the nodes the blocks are found in; kept: those they are
     # dropped from, a cleaned copy of content that can already lack them.
     # Returns the key of each node to drop, with the key of its block's title.
@@ -908,6 +913,8 @@ module Nokodown
     end
 
     def blank?(node)
+      return true if node.type == Stats::COMMENT_NODE
+
       node.element? ? @stats.chars(node).zero? && !node.at_css(MEDIA) : Dom.squish(node.content).empty?
     end
 

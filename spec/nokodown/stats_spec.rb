@@ -237,4 +237,38 @@ RSpec.describe Nokodown::Stats do
     described_class.should_receive(:new).once.and_call_original
     Nokodown.to_markdown("<body><nav><a href='/'>Home</a></nav><article><p>#{'Coffee is brewed from roasted beans. ' * 20}</p></article></body>")
   end
+
+  it "clears all indexed state on release_index!" do
+    doc = Nokolexbor::HTML("<html><body><main><h1>Title</h1><p>Coffee beans</p></main></body></html>")
+    body = doc.at_css("body")
+    pre = Nokodown::Preprocessor.new(body)
+    pre.call_before_hidden
+    stats = described_class.new(body, collect_classes: true, assign_keys: true, indexed: true,
+                                has_template: false, preprocessor: pre, lazy_keys: true)
+
+    stats.indexed?.should be true
+    stats.heading_indices.should_not be_empty
+    stats.nodes.should_not be_empty
+
+    stats.release_index!
+    stats.indexed?.should be false
+    stats.nodes.should be_nil
+    stats.heading_indices.should be_nil
+    stats.main_indices.should be_nil
+    stats.shared_groups.should be_nil
+  end
+
+  it "avoids float drift when removing fragment links from indexed stats" do
+    frags = (1..25).map { |i| %(<a href="#s#{i}">Jump to section #{i}</a>) }.join
+    doc = Nokolexbor::HTML(%(<html><body><div><a href="/home">Home</a>#{frags}</div></body></html>))
+    root = doc.at_css("body")
+    stats = described_class.new(root, assign_keys: true, indexed: true)
+
+    anchors = root.css("a[href^='#']").to_a
+    indices = anchors.map { |node| Nokodown::Dom.key(node).to_i }
+    stats.remove_indexed(indices, anchors)
+
+    stats.chars_at(0).should == 4
+    stats.text_chars_at(0).should == 0.0
+  end
 end

@@ -5,11 +5,16 @@ module Nokodown
     module CodeBlock
       LANGUAGE_CLASS = /\A(?:language|lang|highlight-source|highlight)-([\w+#.-]+)\z/i.freeze
       NO_LANGUAGE = %w[none plain plaintext text nohighlight].freeze
+      PRE_BLOCK_OR_BR = (["br"] + Dom::BLOCK.to_a).join(", ").freeze
 
       module_function
 
       def render(node, raw)
-        text = raw.tr(Dom::NBSP, " ").sub(/\A\n/, "").split("\n").map(&:rstrip).join("\n")
+        text = raw.include?(Dom::NBSP) ? raw.tr(Dom::NBSP, " ") : raw
+        text = text.delete_prefix("\n")
+        if text.include?(" \n") || text.include?("\t\n") || text.include?("\r\n") || text.match?(/[ \t\r\f\v\0]\n/)
+          text = text.split("\n").map(&:rstrip).join("\n")
+        end
         text = text.sub(/\A(?:[ \t]*\n)+/, "").rstrip
         return [] if text.strip.empty?
 
@@ -23,25 +28,67 @@ module Nokodown
         return false if parent.nil? || parent.name == "pre"
         return false unless node.content.strip.include?("\n")
 
-        Dom.children(parent).all? { |child| child == node || (child.text? && child.content.strip.empty?) }
+        child = parent.child
+        while child
+          return false unless child == node || child.type == Stats::COMMENT_NODE ||
+                              (child.text? && child.content.strip.empty?)
+
+          child = child.next_sibling
+        end
+        true
       end
 
       # Highlighters often put each line in its own block element instead of
       # separating lines with "\n".
-      def preformatted(node)
-        Dom.children(node).each_with_object(+"") do |child, out|
-          if child.text? || child.cdata?
+      def preformatted(node, out = nil)
+        return node.content if out.nil? && !node.at_css_impl(PRE_BLOCK_OR_BR)
+
+        out = +""
+        preformatted_into(node, out)
+        out
+      end
+
+      def preformatted_into(node, out)
+        start = out.bytesize
+        child = node.child
+        while child
+          type = child.type
+          if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
             out << child.content
-          elsif child.name == "br"
-            out << "\n"
-          elsif Dom.block?(child)
-            out << "\n" unless out.empty? || out.end_with?("\n")
-            out << preformatted(child)
-            out << "\n" unless out.end_with?("\n")
-          elsif child.element?
-            out << preformatted(child)
+          elsif type == Stats::ELEMENT_NODE
+            cname = child.name
+            if cname == "br"
+              out << "\n"
+            elsif Dom::BLOCK.include?(cname)
+              out << "\n" unless out.bytesize == start || out.getbyte(-1) == 10
+              preformatted_into(child, out)
+              out << "\n" unless out.bytesize > start && out.getbyte(-1) == 10
+            else
+              preformatted_into(child, out)
+            end
           end
+          child = child.next_sibling
         end
+        out
+      end
+
+      def preformatted_indexed(idx, node, f_names, f_sub_end, f_rem)
+        se = f_sub_end[idx]
+        return node.content if se == idx
+
+        j = idx + 1
+        blk = Dom::BLOCK
+        while j <= se
+          if f_rem && f_rem[j]
+            j = f_sub_end[j] + 1
+            next
+          end
+          nm = f_names[j]
+          return preformatted(node, true) if nm == "br" || blk.include?(nm)
+
+          j += 1
+        end
+        node.content
       end
 
       # The language sits on the <pre>, its <code>, or a wrapper up to two
