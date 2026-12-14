@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.2 (2026-12-14)
+
+- Extraction takes about a quarter of the CPU time of 0.1.1 on the 2,008
+  WCXB pages with Ruby 3.3.10, YJIT and nokolexbor 0.6.4. Scoring, cleaning
+  and Markdown rendering now share an index of the page's elements.
+- Binary input that reads as UTF-8 stays UTF-8 even when the page declares
+  another encoding. When the charset is missing, the page's language and
+  bytes help identify it. A PDF, image or archive served as HTML gives
+  empty Markdown and `mode` `:none`.
+- Titles drop the site's name from either end when it is not part of the
+  page's own heading. A paragraph just below the title that repeats it
+  without a link is dropped. Metadata decodes named HTML entities.
+- Email addresses hidden by Cloudflare are shown as a reader sees them.
+  Escaped markup in image alt text is read as text, including for emoji
+  with `images: false`.
+- Links back to the page itself and `file:` links keep their text instead
+  of the address. A video or audio player keeps its link.
+- Main content leaves out menus that link to the current page, duplicate
+  links laid over story cards, standalone like counts and blocks of
+  similar threads on forums. Links within a sentence and the bylines of
+  nested replies stay.
+- Webflow forms no longer show hidden success and error messages before
+  the form is sent.
+- Clauses numbered `(c)` and mentions of “all rights reserved” in a
+  sentence are no longer mistaken for copyright notices.
+
 ## 0.1.1 (2026-11-18)
 
 - Elements nested more than 64 levels below `<body>` are converted as plain
