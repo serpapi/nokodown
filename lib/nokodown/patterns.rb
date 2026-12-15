@@ -281,6 +281,17 @@ module Nokodown
       ¶|§|\#|🔗)[\s.:!…»›→>]*\z
     /xi.freeze
 
+    CONTROL_LABEL = /
+      \A(?:
+        accept(?:\sall)?|add(?:\sto\s\p{L}+)?|agree|apply|back|bookmark|buy(?:\snow)?|cancel|clone|close|collapse|compare|continue|
+        copy|decline|delete|details|dismiss|download|edit|enlarge|expand|flag|follow(?:ing)?|fork|got\sit|help|hide|info|join|less|
+        like|listen|load\smore|log\s?(?:in|out)|menu|more|mute|next|no|ok(?:ay)?|open|pause|pin|play|prev(?:ious)?|print|
+        quick\sview|quote|refresh|register|reject(?:\sall)?|remove|reply|report|reset|retry|save|search|see\s(?:all|more)|send|
+        settings|share|shop(?:\snow)?|show(?:\s(?:all|more|less))?|sign\s?(?:in|up|out)|skip|sort|star|submit|subscribe|translate|
+        try\sagain|unfollow|upvote|downvote|view\s(?:all|more)|vote|watch|wishlist|yes|zoom\s(?:in|out)
+      )[\s.:!…»›→>]*\z
+    /xi.freeze
+
     # "(c)" also numbers a clause ("(c) The Secretary may waive …"), so on
     # its own it opens a notice only before a year.
     COPYRIGHT_TEXT = /
