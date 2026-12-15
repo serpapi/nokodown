@@ -624,7 +624,7 @@ module Nokodown
                 if match_lead
                   if !Dom.squishes_longer?(content, 120)
                     text = Dom.squish!(content)
-                    if text.length <= 120 && text.match?(Patterns::STRAY_LINE) && remove_at(i, node)
+                    if text.length <= 120 && text.match?(Patterns::STRAY_LINE) && !spared_line?(node, text) && remove_at(i, node)
                       removed_arr = stats.removed_arr
                       i = subtree_end[i] + 1
                       next
@@ -632,7 +632,7 @@ module Nokodown
                   end
                 elsif has_follow && !Dom.squishes_longer?(content, 120) && content.match?(STRAY_FOLLOW)
                   text = Dom.squish!(content)
-                  if text.length <= 120 && text.match?(Patterns::STRAY_LINE) && remove_at(i, node)
+                  if text.length <= 120 && text.match?(Patterns::STRAY_LINE) && !spared_line?(node, text) && remove_at(i, node)
                     removed_arr = stats.removed_arr
                     i = subtree_end[i] + 1
                     next
@@ -669,7 +669,22 @@ module Nokodown
           next if Dom.squishes_longer?(content, 120)
 
           text = Dom.squish(content)
-          remove(node) if text.length <= 120 && text.match?(Patterns::STRAY_LINE)
+          remove(node) if text.length <= 120 && text.match?(Patterns::STRAY_LINE) && !spared_line?(node, text)
+        end
+      end
+
+      def spared_line?(node, text)
+        return true if text == @spared_line
+        return false unless sentence_in_a_block?(node)
+
+        @spared_line = text
+        true
+      end
+
+      def sentence_in_a_block?(node)
+        node.css(STRAY_LINE_BLOCKS).any? do |block|
+          inner = Dom.squish(block.content)
+          inner.match?(SENTENCE_CLOSE) && inner.match?(WORD_PAIR) && !inner.match?(Patterns::STRAY_LINE)
         end
       end
 
