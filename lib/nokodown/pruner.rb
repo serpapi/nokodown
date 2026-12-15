@@ -196,9 +196,11 @@ module Nokodown
     def initialize(nodes, mode, conditional: true, urls: nil, unique_keys: false,
                    stats: nil, has_thread: true, record_undo: false, min_conditional_share: nil,
                    root_indices: nil, doc_numbered: false, streamed_placed: false, streamed_parents: nil,
-                   unnumbered_nodes: false)
+                   unnumbered_nodes: false, article_page: false)
       @nodes = nodes
       @mode = mode
+      @article_page = article_page
+      @related_cut = 0
       @conditional = conditional
       @urls = urls
       @unique_keys = unique_keys
@@ -217,6 +219,7 @@ module Nokodown
       @any_removed = false
       @conditional_seen = 0
       @conditional_kept = 0
+      @conditional_cut = 0
       @conditional_removed_links = 0
       @conditional_removed_link_nodes = nil
       @initial_text_length = 0
@@ -302,6 +305,7 @@ module Nokodown
           rb = root_bytes_for(root)
           has_tmpl = @stats.has_template && !root.at_css_impl("template").nil?
           @strict_ws = !Dom.has_rare_ws_bytes?(rb) && !has_tmpl
+          remove_related_sections(root)
           remove_link_clusters(root)
           refresh_stats_if_stale!(root)
           remove_boilerplate_text_in_index(root)
@@ -323,6 +327,11 @@ module Nokodown
 
     # Share of the text conditional cleaning was given that it kept.
     def conditional_share
+      seen = @conditional_seen + @conditional_cut
+      seen.zero? ? 1.0 : @conditional_kept.fdiv(seen)
+    end
+
+    def conditional_share_without_cut
       @conditional_seen.zero? ? 1.0 : @conditional_kept.fdiv(@conditional_seen)
     end
 
@@ -351,7 +360,9 @@ module Nokodown
       @strict_ws = !has_rare && !has_tmpl
       content_length = (has_rare ? Dom.squish!(raw) : Dom.squish_no_rare!(raw)).length
       @initial_text_length += content_length
+      @related_cut = 0
       remove_furniture_passes(root, content_length)
+      remove_related_sections(root)
       remove_related_links_in_index(root)
       refresh_stats_if_stale!(root)
       remove_stray_lines_in_index(root)
@@ -497,7 +508,7 @@ module Nokodown
       if removed_any
         if can_prove && !@stats_stale
           c1 = @stats.chars_arr[@root_idx] || -1
-          bound_before = text_before || content_length
+          bound_before = text_before ? text_before + @related_cut : content_length
           if c1 >= @min_conditional_share * bound_before
             @conditional_share_proved = @min_conditional_share
             return
@@ -516,6 +527,7 @@ module Nokodown
           text_before = measure_text_before_undo_mark(root, undo_mark)
         end
         @conditional_seen += text_before
+        @conditional_cut += @related_cut
         @conditional_kept += text_after
         @conditional_removed_links += links_before - link_text_length(root) if links_before
         (@conditional_removed_link_nodes ||= []).concat(lazy_nodes) if lazy_nodes

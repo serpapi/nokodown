@@ -312,5 +312,44 @@ module Nokodown
         y(?:ou\sm(?:ay|ight)\salso\slike)
       )[\s:]*\z)
     /xi.freeze
+
+    CROSS_SELL_HEADING = /
+      \A(?:
+        you\s(?:may|might)\salso\s(?:like|love|enjoy)(?:\s\p{L}+){0,3}|
+        you\s(?:may|might)\s(?:like|love|enjoy)|
+        you\s(?:may|might)\s(?:also\s)?be\sinterested\sin(?:\s\p{L}+){0,6}|
+        (?:(?:other|more|similar)\s)?(?:articles?|posts?|stories|recipes|products?|items?|books|videos|topics|reads?|guides?)\s
+          you\s(?:may|might)\s(?:also\s)?(?:like|love|enjoy)|
+        (?:people|customers|others|shoppers|users|buyers|members|guests|travell?ers)(?:\slike\syou)?\s
+          (?:who\s(?:viewed|bought|purchased|read|liked)\s(?:this|these)(?:\s\p{L}+)?\s)?also\s
+          (?:viewed|bought|purchased|read|liked?|shopped|searched|considered|looked\sat)
+          (?:\sor\s\p{L}+)?(?:\s(?:these|this|the\sfollowing))?(?:\s(?:items?|products?|articles?|posts?))?|
+        (?:this\sis\s)?what\s(?:other\s)?customers\s(?:who\s(?:viewed|bought|purchased)\sthis\s(?:item|product)\s)?
+          (?:also\s)?(?:bought|viewed|purchased)|
+        (?:frequently|often|commonly)\sbought\stogether|
+        (?:explore\s)?(?:similar|related|sponsored)\s(?:items|products|listings)(?:\s(?:from|by|in|for)(?:\s\p{L}+){1,4})?|
+        (?:recently|previously|last)\sviewed(?:\s(?:items|products))?|
+        more\s(?:items\s)?(?:from|by)\sthis\s(?:seller|shop|store|brand)|
+        seller['’]?s\sother\sitems|
+        (?:complete|shop)\sthe\s(?:look|set)
+      )[\s:.…!]*\z
+    /x.freeze
+
+    RECIRCULATION_HEADING = /
+      \A(?:
+        (?:(?:more|other|related|similar|recommended|popular|trending|latest|recent|featured|top)\s)+
+          (?:articles?|posts?|stories|reads?|news|blogs?|content|coverage|videos?|topics?|threads?|discussions?)
+          (?:\sfor\syou|\sfrom\s[^.!?]{1,40})?|
+        related|recommended(?:\sfor\syou)?|
+        more\sfrom\s[^.!?]{1,40}|more\slike\sthis|more\son\sthis\s(?:story|topic|subject)|
+        more\sto\s(?:explore|read|love|discover)|
+        (?:read|up|watch|coming\sup)\snext|what\sto\s(?:read|watch)\snext|read\s(?:more|also|this\snext)|keep\sreading|
+        also\s(?:read|on(?:\s\p{L}+){1,3})|
+        trending(?:\s(?:now|today|this\sweek))?|(?:most\s)?popular(?:\s(?:now|today|this\sweek))?|
+        most\s(?:read|viewed|shared|commented|discussed)|
+        don['’]?t\smiss|in\scase\syou\smissed\sit|
+        from\s(?:around\s)?the\sweb|from\sour\s(?:partners|sponsors)
+      )[\s:.…!]*\z
+    /x.freeze
   end
 end
