@@ -195,6 +195,9 @@ module Nokodown
 
         out = nil
         backslash_fence = false
+        item = nil
+        item_name = nil
+        running = nil
         inline = @inline
         if idx
           f_names = @f_names
@@ -209,6 +212,7 @@ module Nokodown
           type = child.type
           if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
             raw = child.content
+            item = nil
             if out.nil?
               unless Text.ascii_blank?(raw)
                 piece = Text.render_text!(raw)
@@ -242,6 +246,7 @@ module Nokodown
                 out = nil
                 backslash_fence = false
               end
+              item = nil
               append_block(child, cname, blocks, cur_k)
             else
               piece = inline.element_piece(child, cname, cur_k)
@@ -249,10 +254,17 @@ module Nokodown
                 if out.nil?
                   out = piece.frozen? ? +piece : piece
                 else
+                  if item && inline.separate_items?(item, item_name, child, cname)
+                    running = inline.running_text?(child.parent) if running.nil?
+                    out << " " unless running
+                  end
                   inline.append(out, piece, backslash_fence)
                 end
                 backslash_fence = inline.backslash_fence
+                item = child
+                item_name = cname
               end
+              item = nil if item && cname == "wbr"
             end
           end
           if use_first_sib
