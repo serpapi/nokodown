@@ -59,7 +59,11 @@ module Nokodown
         @stats.unnumbered_nodes = stats.unnumbered_nodes
       end
       if result && article?(result, root_idx, stats)
-        return Selection.new(result.nodes, :article, result.node_idxs)
+        leads = result.lead_idxs
+        return Selection.new(result.nodes, :article, result.node_idxs) unless leads
+
+        idxs = (leads + result.node_idxs).sort
+        return Selection.new(idxs.map { |idx| stats.nodes[idx] }, :article, idxs)
       end
 
       # A thread's posts score alike, so no candidate holds it, and the replies'
