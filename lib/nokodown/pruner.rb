@@ -58,6 +58,9 @@ module Nokodown
       Regexp::NOENCODING
     )
     STRAY_FOLLOW = /follow/i.freeze
+    STRAY_LINE_BLOCKS = ":is(p, div, li, blockquote, dd):not(:empty)"
+    SENTENCE_CLOSE = /[.!?…。！？]["'”’»)\]]*\z/.freeze
+    WORD_PAIR = /\p{L}{2}.*[[:space:]].*\p{L}{2}/m.freeze
     STRAY_LEAD_ASCII = Regexp.new(
       '\G(?>(?:published|updated|posted|last|first))'.b,
       Regexp::IGNORECASE | Regexp::NOENCODING
@@ -201,6 +204,7 @@ module Nokodown
       @mode = mode
       @article_page = article_page
       @related_cut = 0
+      @spared_line = nil
       @conditional = conditional
       @urls = urls
       @unique_keys = unique_keys
