@@ -338,13 +338,15 @@ module Nokodown
           removed_count += remove_subtree!(iidx, removed_arr, groups)
         end
 
+        after_button = nil
         @buttons&.each do |bidx|
           next if ancestor_removed?(bidx, removed_arr)
 
           button = nodes[bidx]
           pidx = parent_idx[bidx]
-          if (button.key?("aria-expanded") || button.key?("aria-controls") ||
-              (pidx > 0 && Dom::HEADINGS.include?(names_arr[pidx]))) && Dom.text(button).count(" ") >= 2
+          disclosure = (button.key?("aria-expanded") || button.key?("aria-controls") ||
+                        (pidx > 0 && Dom::HEADINGS.include?(names_arr[pidx]))) && Dom.text(button).count(" ") >= 2
+          if disclosure || (button != after_button && Preprocessor.sentence_button!(button))
             button.replace(button.children)
             removed_arr[bidx] = true
             removed_count += 1
@@ -354,6 +356,7 @@ module Nokodown
             ((bidx + 1)..subtree_end[bidx]).each { |j| parent_idx[j] = pidx if parent_idx[j] == bidx }
             subtree_end[bidx] = bidx
           else
+            after_button = Preprocessor.next_in_row(button)
             removed_count += remove_subtree!(bidx, removed_arr, groups)
           end
         end

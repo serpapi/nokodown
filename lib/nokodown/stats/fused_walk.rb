@@ -319,6 +319,7 @@ module Nokodown
         prev_el = nil
         child = fec
         removed_prior_el = false
+        after_button = nil
         while child
           raw_name = child.name
           if (ti = tag_info[raw_name])
@@ -455,15 +456,24 @@ module Nokodown
               cand_disc = child.key?("aria-expanded") || child.key?("aria-controls") ||
                           (node_idx > 0 && Dom::HEADINGS.include?(names_arr[node_idx]))
               if !cand_disc
+                if child != after_button && Preprocessor.sentence_button!(child)
+                  @doc_num = true if !@doc_num && child.key?("style")
+                  next_el = child.next_element
+                  child.replace(child.children)
+                  child = next_el
+                  removed_prior_el = true
+                  next
+                end
                 @doc_num = true if !@doc_num && control_triggers_doc_num?(child)
                 record_removed_control(child, parent_node, in_h1_or_a)
                 next_el = child.next_element
+                after_button = Preprocessor.next_in_row(child)
                 child.remove
                 child = next_el
                 removed_prior_el = true
                 next
               elsif child.first_element_child.nil?
-                if Dom.text(child).count(" ") >= 2
+                if Dom.text(child).count(" ") >= 2 || (child != after_button && Preprocessor.sentence_button!(child))
                   @doc_num = true if !@doc_num && child.key?("style")
                   record_removed_control(child, parent_node, in_h1_or_a) if child.key?("aria-controls")
                   next_el = child.next_element
@@ -475,6 +485,7 @@ module Nokodown
                   @doc_num = true if !@doc_num && child.key?("style")
                   record_removed_control(child, parent_node, in_h1_or_a)
                   next_el = child.next_element
+                  after_button = Preprocessor.next_in_row(child)
                   child.remove
                   child = next_el
                   removed_prior_el = true
@@ -677,6 +688,7 @@ module Nokodown
 
         child = fec
         removed_prior_el = false
+        after_button = nil
         while child
           type = child.type
           if type != ELEMENT_NODE
@@ -833,15 +845,24 @@ module Nokodown
               cand_disc = child.key?("aria-expanded") || child.key?("aria-controls") ||
                           (node_idx > 0 && Dom::HEADINGS.include?(names_arr[node_idx]))
               if !cand_disc
+                if child != after_button && Preprocessor.sentence_button!(child)
+                  @doc_num = true if !@doc_num && child.key?("style")
+                  prev_sib = child.previous_sibling
+                  child.replace(child.children)
+                  child = prev_sib ? prev_sib.next_sibling : parent_node.child
+                  removed_prior_el = true
+                  next
+                end
                 @doc_num = true if !@doc_num && control_triggers_doc_num?(child)
                 record_removed_control(child, parent_node, in_h1_or_a)
                 next_sib = child.next_sibling
+                after_button = Preprocessor.next_in_row(child)
                 child.remove
                 child = next_sib
                 removed_prior_el = true
                 next
               elsif child.first_element_child.nil?
-                if Dom.text(child).count(" ") >= 2
+                if Dom.text(child).count(" ") >= 2 || (child != after_button && Preprocessor.sentence_button!(child))
                   @doc_num = true if !@doc_num && child.key?("style")
                   record_removed_control(child, parent_node, in_h1_or_a) if child.key?("aria-controls")
                   prev_sib = child.previous_sibling
@@ -853,6 +874,7 @@ module Nokodown
                   @doc_num = true if !@doc_num && child.key?("style")
                   record_removed_control(child, parent_node, in_h1_or_a)
                   next_sib = child.next_sibling
+                  after_button = Preprocessor.next_in_row(child)
                   child.remove
                   child = next_sib
                   removed_prior_el = true

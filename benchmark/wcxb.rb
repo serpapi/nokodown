@@ -9,7 +9,7 @@
 # "with" snippets found and of "without" (boilerplate) snippets leaked. The
 # Markdown is converted back to plain text first, as the reference is plain.
 #
-#   ruby benchmark/wcxb.rb PATH_TO_CHECKOUT [dev|test] [--dump scores.json]
+#   ruby benchmark/wcxb.rb PATH_TO_CHECKOUT [dev|test] [--dump scores.json] [--snippets]
 
 require "json"
 require "zlib"
@@ -17,6 +17,13 @@ require_relative "../lib/nokodown"
 
 module Wcxb
   TYPES = %w[article product collection listing forum documentation service].freeze
+  TYPOGRAPHY = {
+    "’" => "'", "‘" => "'", "‚" => "'", "′" => "'", "“" => '"', "”" => '"', "„" => '"', "″" => '"', "«" => '"', "»" => '"',
+    "–" => "-", "—" => "-", "‐" => "-", "‑" => "-", "−" => "-", "…" => "...", "\u00a0" => " ", "\u202f" => " ", "\u2009" => " ",
+    "\u200b" => "", "\u00ad" => "", "\ufeff" => "", "\u200d" => "", "\u200c" => ""
+  }.freeze
+  TYPOGRAPHY_MARKS = Regexp.union(TYPOGRAPHY.keys).freeze
+  LEVELS = %i[exact typography spacing punctuation absent].freeze
 
   module_function
 
@@ -74,22 +81,56 @@ module Wcxb
     end
   end
 
-  def run(path, split, dump: nil)
-    rows = pages(path, split).map { |page| score(page) }
+  def run(path, split, dump: nil, snippets: false)
+    levels = snippets ? Hash.new(0) : nil
+    rows = pages(path, split).map { |page| score(page, levels) }
     report("#{split} (#{rows.size} pages)", rows)
     TYPES.each { |type| report("  #{type}", rows.select { |row| row[:type] == type }) }
+    report_snippets(levels) if levels
     File.write(dump, JSON.pretty_generate(rows)) if dump
   end
 
-  def score(page)
+  def score(page, levels = nil)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     markdown = Nokodown.to_markdown(page[:html], url: page[:url])
     milliseconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
     text = plain_text(markdown)
     precision, recall, f1 = scores(text, page[:truth]["main_content"].to_s)
+    count_levels(levels, text, page[:truth]) if levels
     { id: page[:id], type: page[:type], precision: precision, recall: recall, f1: f1,
       with: snippet_rate(text, page[:truth]["with"] || []), without: snippet_rate(text, page[:truth]["without"] || []),
       characters: markdown.size, milliseconds: milliseconds }
+  end
+
+  def count_levels(levels, text, truth)
+    found = forms(text)
+    reference = squash(truth["main_content"].to_s)
+    (truth["with"] || []).each do |snippet|
+      wanted = forms(snippet)
+      levels[LEVELS[(0..3).find { |level| found[level].include?(wanted[level]) } || 4]] += 1
+    end
+    (truth["without"] || []).each do |snippet|
+      next unless found[0].include?(squash(snippet))
+
+      levels[:leaked] += 1
+      levels[:leaked_reference] += 1 if reference.include?(squash(snippet))
+    end
+    levels[:without] += (truth["without"] || []).size
+  end
+
+  def forms(text)
+    exact = squash(text)
+    typography = exact.gsub(TYPOGRAPHY_MARKS, TYPOGRAPHY).unicode_normalize(:nfkc).gsub(/[[:space:]]+/, " ").strip
+    [exact, typography, typography.delete(" "), typography.gsub(/[^[:alnum:]]+/, "")]
+  end
+
+  def report_snippets(levels)
+    with = LEVELS.sum { |level| levels[level] }
+    share = ->(count, total) { total.zero? ? 0.0 : count * 100.0 / total }
+    puts format("  snippets to find: %d  exact=%.1f%%  only quotes, dashes or kinds of space differ=%.1f%%  only spacing=%.1f%%  " \
+                "only punctuation=%.1f%%  absent=%.1f%%", with, *LEVELS.map { |level| share.call(levels[level], with) })
+    puts format("  snippets to leave out: %d  leaked=%.1f%%  leaked and part of the reference=%.1f%%",
+                levels[:without], share.call(levels[:leaked], levels[:without]), share.call(levels[:leaked_reference], levels[:without]))
   end
 
   def report(label, rows)
@@ -104,9 +145,9 @@ end
 
 if $PROGRAM_NAME == __FILE__
   path = ARGV.first
-  abort "usage: ruby benchmark/wcxb.rb PATH [dev|test] [--dump scores.json]" unless path && File.directory?(path)
+  abort "usage: ruby benchmark/wcxb.rb PATH [dev|test] [--dump scores.json] [--snippets]" unless path && File.directory?(path)
 
   split = %w[dev test].include?(ARGV[1]) ? ARGV[1] : "dev"
   dump = ARGV.include?("--dump") ? ARGV[ARGV.index("--dump") + 1] : nil
-  Wcxb.run(path, split, dump: dump)
+  Wcxb.run(path, split, dump: dump, snippets: ARGV.include?("--snippets"))
 end

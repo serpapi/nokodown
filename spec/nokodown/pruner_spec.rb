@@ -259,6 +259,81 @@ RSpec.describe Nokodown::Pruner do
       text.should include("Crews replaced six bearings")
     end
 
+    it "drops the date of a short reply, and not the reply in a block of its own beside it" do
+      root = content("#{story}<div class='note'><div class='when'>Posted March 3, 2024</div><div class='words'>Did you oil the pan first?</div></div>" \
+                     "<div class='note'><span class='when'>posted 2 years ago</span><p>Thank you!</p></div>" \
+                     "<div class='note'><p>Follow us on Twitter</p>\n<p>We post a new recipe there each Friday.</p></div>")
+      described_class.new([root], :article, conditional: false).call
+      text = Nokodown::Dom.text(root)
+
+      ["Did you oil the pan first?", "Thank you!", "We post a new recipe there each Friday."].each { |reply| text.should include(reply) }
+      ["Posted March 3", "posted 2 years ago", "Follow us"].each { |stamp| text.should_not include(stamp) }
+    end
+
+    it "counts a sentence in a list item, a quote or a definition, with its closing quote or bracket" do
+      root = content("#{story}<ul><li>Posted March 3, 2024 <ul><li>Did you oil the pan first?</li></ul></li></ul>" \
+                     "<div class='note'><span>Posted March 4, 2024</span><blockquote>It worked for me too (twice!)</blockquote></div>" \
+                     "<div class='note'><span>Posted March 5, 2024</span><dl><dd>We said: “wait a day.”</dd></dl></div>")
+      described_class.new([root], :article, conditional: false).call
+      text = Nokodown::Dom.text(root)
+
+      ["Did you oil the pan first?", "It worked for me too (twice!)", "We said: “wait a day.”"].each { |reply| text.should include(reply) }
+    end
+
+    it "takes a date line with what is no block or no sentence of two words" do
+      root = content("#{story}<div class='note'><span>Posted March 3, 2024</span> <span>Did you oil the pan first?</span></div>" \
+                     "<div class='note'><div>Posted March 4, 2024</div><div>A b c d.</div></div>")
+      described_class.new([root], :article, conditional: false).call
+      text = Nokodown::Dom.text(root)
+
+      ["Did you oil", "A b c d", "Posted March"].each { |part| text.should_not include(part) }
+    end
+
+    it "reads a date line over thousands of empty blocks in time linear in their number" do
+      blocks = "<div></div>" * 30_000
+      nested = "<div class='note'>" * 40 + "<span>Posted March 3, 2024</span>#{blocks}<div>Did you oil the pan first?</div>" + "</div>" * 40
+      root = content("#{story}#{nested}")
+      pruner = described_class.new([root], :article, conditional: false)
+      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      pruner.send(:remove_stray_lines, root)
+
+      (Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).should < 3
+      Nokodown::Dom.text(root).should include("Did you oil the pan first?")
+    end
+
+    it "keeps the reply when the lines are read tag by tag" do
+      root = content("#{story}<div class='note'><div class='when'>Posted March 3, 2024</div><div class='words'>Did you oil the pan first?</div></div>" \
+                     "<div class='note'><div>Published on March 3, 2024</div><div>8 min read</div></div>")
+      described_class.new([root], :article).send(:remove_stray_lines, root)
+      text = Nokodown::Dom.text(root)
+
+      text.should include("Did you oil the pan first?")
+      ["Posted March 3", "Published on", "8 min read"].each { |part| text.should_not include(part) }
+    end
+
+    it "keeps the reply when a whole page is converted" do
+      replies = "<div class='note'><div><span>posted 2 years ago</span></div><div>What causes pitting in cast iron?</div></div>" \
+                "<div class='note'><p>Follow us on Twitter</p>\n<p>We post a new recipe there each Friday.</p></div>"
+      html = "<html><head><title>Bridge</title></head><body><main><h1>Bridge</h1>#{story}#{replies}#{story.sub('Crews', 'Then crews')}</main></body></html>"
+      markdown = Nokodown.to_markdown(html, url: "https://example.com/bridge")
+
+      markdown.should include("What causes pitting in cast iron?")
+      markdown.should include("We post a new recipe there each Friday.")
+      markdown.should_not include("posted 2 years ago")
+      markdown.should_not include("Follow us")
+    end
+
+    it "drops a date line written over several blocks, with what is not a sentence of its own" do
+      root = content("#{story}<div class='note'><div>Published on March 3, 2024</div><div>8 min read</div><div>Kitchen news</div></div>" \
+                     "<div class='note'><div>Updated on March 5, 2024.</div> By the desk</div>" \
+                     "<div class='note'><div>Posted March 7, 2024</div><div>9 p.m.</div></div><p>Posted on March 9, 2024 by the news desk.</p>")
+      described_class.new([root], :article, conditional: false).call
+      text = Nokodown::Dom.text(root)
+
+      ["8 min read", "Kitchen news", "By the desk", "9 p.m.", "news desk", "March"].each { |part| text.should_not include(part) }
+      text.should include("Crews replaced six bearings")
+    end
+
     it "reads the text and links of an element holding many buttons once" do
       buttons = "<p>Useful prose of a section, with details.</p><a class='btn' href='/buy'>Buy now</a>" * 50
       root = content("#{story}#{buttons}")

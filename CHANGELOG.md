@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Main content leaves out blocks of cards for other pages under a heading
+  that names them: "You may also like", "Customers also bought", "Similar
+  items" and the like on product pages when the cards hold links or pictures,
+  and at the end of a page that says it is an article also "Related
+  articles", "More from …", "Read next" or "Trending" when the cards hold
+  links. Long prose, tables, quotes and code under such a heading stay, and so
+  do a list in which an item holds no link or picture and a note without
+  a link beside the cards.
+- An introduction or summary of two or more paragraphs that sits in a plain
+  element of its own before the article body is part of the article, unless
+  it precedes the page heading or its containers or links identify it as
+  a separate post or notice.
+- A button that a sentence runs through keeps its text: "Use coupon code
+  SPRING at checkout." A button after the end of a sentence, in a row or
+  a list of buttons, or named for what it does is dropped as before.
+- An element that holds a date ("posted 2 years ago") and, in a block of
+  its own, a sentence is no longer removed as a date line, so a short reply
+  stays. The date still goes where it has an element to itself.
+
 ## 0.1.2 (2026-12-14)
 
 - Extraction takes about a quarter of the CPU time of 0.1.1 on the 2,008

@@ -6,13 +6,25 @@ module Nokodown
   # look like part of the same article are merged back in.
   class Scorer
     # core is what Readability merges; nodes adds the sibling sections.
-    Result = Struct.new(:top, :nodes, :score, :core, :node_idxs, :core_idxs)
+    Result = Struct.new(:top, :nodes, :score, :core, :node_idxs, :core_idxs, :lead_idxs)
 
     SCORED = Set.new(%w[p td pre section h2 h3 h4 h5 h6]).freeze
     PARAGRAPH_MIN = 25
     SECTIONS_SHARE = 0.75
     SECTION_LINK_DENSITY = 0.25
     TOP_CANDIDATES = 5
+    LEAD_PARAGRAPH = 80
+    LEAD_PARAGRAPHS = 2
+    LEAD_SHARE = 0.5
+    LEAD_TAGS = %w[div section].freeze
+    LEAD_INNER_TAGS = Set.new(LEAD_TAGS + %w[ul ol li table tbody tr td details]).freeze
+    LEAD_LABELS = %w[role aria-label aria-labelledby].freeze
+    LEAD_HEADINGS = Set.new(%w[h2 h3 h4 h5 h6]).freeze
+    LEAD_HEADING = 80
+    NOT_LEAD = /
+      a(?:uthor|bout|lert)|b(?:yline|(?<![a-z]b)io(?![a-z]))|callout|disclos|m(?:(?<![a-z]m)eter|ember)|notice|
+      p(?:ay-?wall|r(?:emium|ivacy|omo|ev(?:ious)?(?![a-z])))|reg-?wall|survey|teaser|writer
+    /x.freeze
     # The commas Readability counts, for String#count.
     COMMAS = ",\u060C\uFE50\uFE10\uFE11\u2E41\u2E34\u2E32\uFF0C"
     ELEMENT_NODE = Nokolexbor::Node::ELEMENT_NODE
@@ -454,12 +466,7 @@ module Nokodown
           @int_scores[cand_node_idx[k]] = val
         end
       end
-      top_idx = climb(shared_ancestor(ranked_idxs) || ranked_idxs.first)
-      core_idxs = merge_siblings(top_idx)
-      node_idxs = with_sections(top_idx, core_idxs)
-      core_nodes = core_idxs.map { |m| nodes[m] }
-      all_nodes = node_idxs.equal?(core_idxs) ? core_nodes : node_idxs.map { |m| nodes[m] }
-      Result.new(nodes[top_idx], all_nodes, @int_scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs)
+      result_for(ranked_idxs)
     end
 
     def add_shared_score(text, pidx, root_idx, root_key,
@@ -875,20 +882,24 @@ module Nokodown
     def finalize
       chars_arr = @stats.chars_arr
       lchars_arr = @stats.lchars_arr
-      nodes = @stats.nodes
       scores = @int_scores
       scores.each_key do |idx|
         total = chars_arr[idx]
         ld = total == 0 ? 0.0 : lchars_arr[idx].to_f / total
         scores[idx] *= 1 - ld
       end
-      ranked_idxs = scores.keys.max_by(TOP_CANDIDATES) { |idx| scores[idx] }
+      result_for(scores.keys.max_by(TOP_CANDIDATES) { |idx| scores[idx] })
+    end
+
+    def result_for(ranked_idxs)
+      nodes = @stats.nodes
       top_idx = climb(shared_ancestor(ranked_idxs) || ranked_idxs.first)
       core_idxs = merge_siblings(top_idx)
       node_idxs = with_sections(top_idx, core_idxs)
       core_nodes = core_idxs.map { |i| nodes[i] }
       all_nodes = node_idxs.equal?(core_idxs) ? core_nodes : node_idxs.map { |i| nodes[i] }
-      Result.new(nodes[top_idx], all_nodes, scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs)
+      Result.new(nodes[top_idx], all_nodes, @int_scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs,
+                 lead_ins(top_idx, node_idxs))
     end
 
     def shared_ancestor(ranked_idxs)
@@ -1028,6 +1039,128 @@ module Nokodown
       return true if se == sidx
 
       !contains_breaker?(sidx, se, names_arr, nodes, @stats.subtree_end, @stats.removed_arr)
+    end
+
+    def lead_ins(top_idx, node_idxs)
+      pidx = @stats.parent_idx[top_idx]
+      return nil if top_idx == @root_idx || pidx.nil? || pidx < 0
+
+      found = nil
+      taken = 0
+      element_children_idxs(pidx).each do |sidx|
+        found = nil if found && headline_within?(sidx)
+        break if sidx >= top_idx
+
+        taken += 1 while taken < node_idxs.size && node_idxs[taken] < sidx
+        next if node_idxs[taken] == sidx
+
+        (found ||= []) << sidx if lead_in?(sidx)
+      end
+      found
+    end
+
+    def headline_within?(sidx)
+      stats = @stats
+      nodes = stats.nodes
+      names_arr = stats.names_arr
+      subtree_end = stats.subtree_end
+      removed_arr = stats.removed_arr
+      last = subtree_end[sidx]
+      j = sidx
+      while j <= last
+        if removed_arr && removed_arr[j]
+          j = subtree_end[j] + 1
+          next
+        end
+        return true if (names_arr[j] || (names_arr[j] = nodes[j].name)) == "h1"
+
+        j += 1
+      end
+      false
+    end
+
+    def lead_in?(sidx)
+      stats = @stats
+      chars_arr = stats.chars_arr
+      chars = chars_arr[sidx] || 0
+      return false if chars < LEAD_PARAGRAPH * LEAD_PARAGRAPHS || stats.link_density_at(sidx) >= SECTION_LINK_DENSITY
+      return false unless lead_container?(sidx)
+
+      nodes = stats.nodes
+      names_arr = stats.names_arr
+      subtree_end = stats.subtree_end
+      removed_arr = stats.removed_arr
+      parent_idx = stats.parent_idx
+      together = 0
+      run = 0
+      holder = nil
+      cleared = nil
+      prose = 0
+      last = subtree_end[sidx]
+      j = sidx + 1
+      while j <= last
+        if removed_arr && removed_arr[j]
+          j = subtree_end[j] + 1
+          next
+        end
+        name = names_arr[j] || (names_arr[j] = nodes[j].name)
+        if name == "p"
+          held = chars_arr[j] || 0
+          if held >= LEAD_PARAGRAPH
+            if parent_idx[j] == holder
+              run += 1
+            else
+              holder = parent_idx[j]
+              return false unless lead_containers?(holder, sidx, (cleared ||= {}))
+
+              run = 1
+            end
+            together = run if run > together
+            prose += held
+          end
+          j = subtree_end[j] + 1
+          next
+        end
+        return false if LEAD_HEADINGS.include?(name) && other_heading?(nodes[j])
+
+        j += 1
+      end
+      together >= LEAD_PARAGRAPHS && prose >= chars * LEAD_SHARE
+    end
+
+    def lead_containers?(holder, sidx, cleared)
+      parent_idx = @stats.parent_idx
+      while holder && holder > sidx && !cleared[holder]
+        return false unless lead_container?(holder, LEAD_INNER_TAGS)
+
+        cleared[holder] = true
+        holder = parent_idx[holder]
+      end
+      true
+    end
+
+    def lead_container?(idx, tags = LEAD_TAGS)
+      node = @stats.nodes[idx]
+      return false unless tags.include?(@stats.names_arr[idx] || (@stats.names_arr[idx] = node.name))
+      return false if LEAD_LABELS.any? { |label| node.key?(label) }
+      return false if Scorer.class_weight_values(@stats.classes_arr[idx], Dom.name_id(node)).negative?
+
+      signature = Dom.signature(node)
+      !Dom.secondary_signature?(signature) && !signature.match?(NOT_LEAD)
+    end
+
+    def other_heading?(heading)
+      parent = heading.parent
+      return true if (parent.name == "a" && parent.key?("href")) || heading.at_css("a[href]")
+
+      content = heading.content
+      return false if content.bytesize > LEAD_HEADING * 4
+
+      text = Dom.squish!(content)
+      return true if text.match?(Patterns::NOISE_HEADING)
+
+      text = text.downcase(:fold)
+      text.match?(Patterns::CROSS_SELL_HEADING) || text.match?(Patterns::RECIRCULATION_HEADING)
     end
 
     def with_sections(top_idx, merged_idxs)

@@ -299,6 +299,7 @@ module Nokodown
       unique_keys = !detached_selection && !stats.shared_keys && !stats.has_keyless
       pruner_stats = stats.indexed? ? stats : nil
       doc_meta_stats = stats
+      pruning_type = product_page ? :product : page_type
       stats.ensure_all_keys! if (pruner_stats.nil? || teasers || !unique_keys) && stats.respond_to?(:ensure_all_keys!)
       if selection.mode == :article
         lead_idx = nil
@@ -308,7 +309,7 @@ module Nokodown
           lead = @title ? title_lead(selection.nodes) : []
         end
         article, kept_stats = cleaned_article(
-          selection.nodes, page_type, urls, teasers,
+          selection.nodes, pruning_type, urls, teasers,
           unique_keys: unique_keys, stats: pruner_stats, has_thread: true,
           root_indices: sel_indices,
           doc_numbered: doc_meta_stats.doc_numbered,
@@ -336,7 +337,7 @@ module Nokodown
 
       found = teasers_in(teasers, selection.nodes)
       pruner = Pruner.new(selection.nodes, :page, urls: urls, unique_keys: unique_keys,
-                          stats: pruner_stats, has_thread: true,
+                          stats: pruner_stats, has_thread: true, page_type: pruning_type,
                           root_indices: pruner_stats ? sel_indices : nil,
                           doc_numbered: doc_meta_stats.doc_numbered,
                           streamed_placed: doc_meta_stats.streamed_placed,
@@ -468,14 +469,14 @@ module Nokodown
       pruner = Pruner.new(
         copies, :article, unique_keys: unique_keys,
         doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: nil,
-        unnumbered_nodes: unnumbered_nodes
+        unnumbered_nodes: unnumbered_nodes, page_type: page_type
       ).call
       if almost_nothing_kept?(copies, pruner.initial_text_length)
         found = teasers_in(teasers, nodes)
         Pruner.new(
           nodes, :page, urls: urls, unique_keys: unique_keys,
           doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: streamed_parents,
-          unnumbered_nodes: unnumbered_nodes
+          unnumbered_nodes: unnumbered_nodes, page_type: page_type
         ).call
         return [Teasers.strip(nodes, found), nil]
       end
@@ -487,7 +488,7 @@ module Nokodown
       Pruner.new(
         nodes, :article, conditional: false, urls: urls, unique_keys: unique_keys,
         doc_numbered: doc_numbered, streamed_placed: streamed_placed, streamed_parents: streamed_parents,
-        unnumbered_nodes: unnumbered_nodes
+        unnumbered_nodes: unnumbered_nodes, page_type: page_type
       ).call
       [Teasers.strip(nodes, found), nil]
     end
@@ -501,7 +502,7 @@ module Nokodown
       pruner = Pruner.new(
         nodes, :article, unique_keys: unique_keys, stats: stats,
         has_thread: has_thread, record_undo: true, min_conditional_share: CONDITIONAL_SHARE,
-        root_indices: root_indices
+        root_indices: root_indices, page_type: page_type
       ).call
       if !pruner.any_removed
         unless teasers
@@ -541,7 +542,8 @@ module Nokodown
       found = teasers_in(teasers, nodes)
       pr2 = Pruner.new(
         nodes, fallback_mode, conditional: fallback_mode == :page, urls: urls,
-        unique_keys: unique_keys, stats: stats, has_thread: has_thread, root_indices: root_indices
+        unique_keys: unique_keys, stats: stats, has_thread: has_thread, root_indices: root_indices,
+        page_type: page_type
       ).call
       [teasers ? Teasers.strip(nodes, found) : nodes, found.empty? && !pr2.index_dirty ? stats : nil]
     end
@@ -569,8 +571,9 @@ module Nokodown
     def keep_conditional_cleaning?(pruner, page_type)
       return true if pruner.conditional_share_at_least?(CONDITIONAL_SHARE)
       return true if pruner.conditional_share >= CONDITIONAL_SHARE
+      return false unless page_type == :article || pruner.conditional_share_without_cut >= CONDITIONAL_SHARE
 
-      page_type == :article && pruner.removed_link_share > REMOVED_LINK_SHARE
+      pruner.removed_link_share > REMOVED_LINK_SHARE
     end
 
     def almost_nothing_kept?(copies, initial_length)

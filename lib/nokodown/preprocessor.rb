@@ -7,6 +7,17 @@ module Nokodown
   # form controls, embeds. Lazy-loaded images are restored first so their
   # placeholders are not mistaken for decoration.
   class Preprocessor
+    BLANK = /\A[[:space:]]*\z/.freeze
+    TWO_LETTERS = /\p{L}[^\p{L}]*\p{L}/m.freeze
+    TWO_WORDS = /[\p{L}\p{N}][^[:space:]]*[[:space:]]+(?:[^[:space:]]+[[:space:]]+)*[^[:space:]]*[\p{L}\p{N}]/.freeze
+    SENTENCE_END = /[.!?…。！？]/.freeze
+    SENTENCE_CLOSES = /\A[[:space:]]*[,;:.!?)\]”’"']/.freeze
+    SENTENCE_GOES_ON = /\A[[:space:]]*\p{Ll}/.freeze
+    SENTENCE_REACH = 200
+    ROW_GAP = /\A[[:space:]]*[,;\/|&·•]?[[:space:]]*\z/.freeze
+    WORD_END = /[\p{L}\p{N}]\z/.freeze
+    WORD_START = /\A[\p{L}\p{N}]/.freeze
+    BUTTON_NEIGHBOURS = 3
     JUNK = %w[
       script style noscript template link meta base object embed applet param canvas map area svg
       source track select option optgroup datalist progress meter keygen frame frameset portal slot
@@ -177,6 +188,72 @@ module Nokodown
       "table" => %w[tr td], "thead" => %w[tr td], "tbody" => %w[tr td], "tfoot" => %w[tr td],
       "tr" => %w[td], "dl" => %w[dd]
     }.freeze
+
+    def self.sentence_button!(button)
+      return false unless button.first_element_child.nil? && next_in_row(button).nil?
+
+      previous = text_beside(button, :previous_sibling)
+      return false unless previous
+
+      following = text_beside(button, :next_sibling)
+      return false unless following
+
+      after = following.content
+      after = after[0, SENTENCE_REACH] if after.length > SENTENCE_REACH
+      return false unless after.match?(SENTENCE_CLOSES) || (after.match?(SENTENCE_GOES_ON) && after.match?(TWO_WORDS))
+
+      before = previous.content
+      before = before[-SENTENCE_REACH, SENTENCE_REACH] if before.length > SENTENCE_REACH
+      opened = before.rindex(SENTENCE_END)
+      return false unless (opened ? before[(opened + 1)..] : before).match?(TWO_WORDS)
+
+      label = button.content
+      return false unless label.match?(TWO_LETTERS) && !control_label?(label) && !Dom.in_code?(button)
+
+      set_apart(button, before, label, after)
+      true
+    end
+
+    def self.next_in_row(button)
+      node = button
+      BUTTON_NEIGHBOURS.times do
+        node = node.next_sibling
+        return nil if node.nil?
+        return (node if node.name == "button") if node.element?
+        return nil unless node.comment? || (node.text? && node.content.match?(ROW_GAP))
+      end
+      nil
+    end
+
+    def self.text_beside(button, direction)
+      node = button
+      BUTTON_NEIGHBOURS.times do
+        node = node.public_send(direction)
+        return nil if node.nil? || node.element?
+        next if node.comment?
+        return nil unless node.text?
+        return node unless node.content.match?(BLANK)
+      end
+      nil
+    end
+
+    def self.control_label?(label)
+      text = Dom.squish(label)
+      text.match?(Patterns::CONTROL_LABEL) || text.match?(Patterns::BOILERPLATE_TEXT) || text.match?(Patterns::LINK_NOISE_TEXT)
+    end
+
+    def self.set_apart(button, before, label, after)
+      opening = before.match?(WORD_END) && label.match?(WORD_START)
+      closing = after.match?(WORD_START) && label.match?(WORD_END)
+      return unless opening || closing
+
+      pieces = button.children.select(&:text?)
+      first = pieces.first
+      last = pieces.last
+      first.content = " #{first.content}" if opening && first
+      last.content = "#{last.content} " if closing && last
+    end
+    private_class_method :text_beside, :control_label?, :set_apart
 
     def self.video_embed?(src)
       UrlResolver.normalize(src).match?(VIDEO_HOSTS)

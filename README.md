@@ -98,6 +98,19 @@ with `main_content: false`, `:none` for a document without a body.
   leading to a thread at this thread's path but for its last segment, under
   a title that is only "Similar threads", "Related topics", "You may also
   like" or the like. Only the cards and their title go.
+- Blocks of cards for other pages, under a heading that names them. On
+  product pages: "You may also like", "Customers also bought", "Frequently bought
+  together", "Similar items", "Recently viewed" and the like, when the cards
+  hold two or more links or pictures. At the end of a page that says it is
+  an article also "Related articles", "More from …", "Read next" or
+  "Trending", when the cards hold links. The heading goes with its cards,
+  found in the element that holds both or in the alike elements that follow
+  the heading. A block with long prose, a data table, a quote or code
+  stays, as does one that is more than half of the content. Every
+  card must hold a link or a picture: a list with an item that holds
+  neither stays, and so does a note without a link beside the cards. On a
+  page where the parser had to copy a misnested link, or another misnested
+  element with attributes, the blocks stay too.
 - On forums, the member panel and signature repeated beside every post. The
   member panel leaves one line naming the poster, with the post's date when
   the panel holds it. A quote that repeats a post already in the output is cut
@@ -149,13 +162,21 @@ region, or most of the page's text, is never removed because of its class name.
    `<noscript>` copies, preferred over a placeholder or thumbnail `src`) and
    link targets kept in `data-href` and similar attributes, drop scripts,
    invisible elements and form controls, and turn elements nested more than
-   64 levels deep into plain text.
+   64 levels deep into plain text. A button that a sentence runs through
+   (`Use code <button>SPRING</button> at checkout`) leaves its text; one
+   that follows the end of a sentence, stands in a row or a list of
+   buttons or is named for what it does ("Read more", "Add to cart") is
+   dropped like any other control.
 4. **Boilerplate**: remove page chrome and noise widgets across the whole page.
 5. **ContentLocator**: score paragraphs with Readability's algorithm. When one
    candidate holds most of the page's prose the content is narrowed to it
    (`:article`); otherwise the whole main region is kept (`:page`), because a
    listing or a product page spreads its content over many small blocks. The
-   share required depends on the page type its metadata declares. On forum
+   share required depends on the page type its metadata declares. A block
+   of two or more paragraphs before the article body, such as an
+   introduction or a summary in a plain element of its own, opens the
+   article, unless it precedes the page heading, has a linked subheading,
+   or its containers identify it as an author's note, a notice or an offer. On forum
    threads (schema.org types or the forum software's generator tag) replies
    are content even in comment-named containers, and on forums and Q&A pages
    where no single post holds the page, the whole main region is cleaned as an
@@ -167,7 +188,10 @@ region, or most of the page's text, is never removed because of its class name.
    forum's other threads, which is dropped from the content once it is
    cleaned.
 6. **Pruner**: in articles, Readability's conditional cleaning plus removal of
-   bylines, datelines and inline boxes of links to other stories; on other
+   bylines, datelines and inline boxes of links to other stories (an
+   element that holds a date and, in a block of its own, a sentence, as a
+   short reply does, is not taken for a dateline; the date then goes only
+   where it has an element to itself); on other
    pages, removal of leftover link clusters, unless they hold most of the text
    as on an index page. In both modes, short links and boxes styled as
    buttons ("Add to cart", "Book a demo") are removed, except for disclosure
@@ -228,6 +252,10 @@ the table.
 ```sh
 bundle exec ruby benchmark/wcxb.rb tmp/corpora/wcxb test
 ```
+
+With `--snippets` it also says how many of the snippets it did not find are
+in the output with other quotes, dashes, spacing or punctuation than the
+label has, and how many of the leaked snippets the reference itself holds.
 
 ### Articles
 

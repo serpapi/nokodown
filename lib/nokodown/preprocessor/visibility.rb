@@ -192,7 +192,15 @@ module Nokodown
 
         @body.css("form").to_a.each { |form| form.remove if utility_form?(form) }
         @body.css("input").to_a.each { |input| input.remove unless task_checkbox?(input) }
-        @body.css("button").to_a.each { |button| disclosure_button?(button) ? button.replace(button.children) : button.remove }
+        after_button = nil
+        @body.css("button").to_a.each do |button|
+          if disclosure_button?(button) || (button != after_button && Preprocessor.sentence_button!(button))
+            button.replace(button.children)
+          else
+            after_button = Preprocessor.next_in_row(button)
+            button.remove
+          end
+        end
         @body.css("label").to_a.each { |label| label.remove if label["for"] || Dom.ancestors_named(label, "form").any? }
         @body.css("form").to_a.each { |form| form.remove if leftover_form?(form) }
       end
