@@ -199,11 +199,41 @@ module Nokodown
         while sibling
           unless sibling.element? && SKIPPED.include?(sibling.name)
             return true if sibling.element? && (MEDIA_NAMES.include?(sibling.name) || sibling.at_css(MEDIA))
-            return true if worded?(sibling) && (direction == :previous_sibling || !Dom.text(sibling).match?(AD))
+            return true if worded?(sibling) && (direction == :previous_sibling || !label_companion?(sibling))
           end
           sibling = sibling.public_send(direction)
         end
         false
+      end
+
+      def label_companion?(node)
+        text = Dom.text(node)
+        return true if text.match?(AD)
+        return false unless @page_type == :product && node.element?
+
+        if text.casecmp?("See all")
+          links = node.css_impl("a[href]")
+          return false unless links.size == 1 && Dom.text(links.first) == text
+
+          return Dom.signature(links.first).match?(/\b(?:recs|recommendations?)\b/)
+        end
+        node.name == "div" && text.match?(Dom::UUID) && split_ad_label?(node)
+      end
+
+      def split_ad_label?(node)
+        parts = Dom.children(node)
+        parts = Dom.children(parts.first) while parts.one? && parts.first.name == "div"
+        labels = Hash.new { |hash, key| hash[key] = +"" }
+        parts.each do |part|
+          return false unless part.name == "span" && !part.first_element_child
+
+          text = Dom.text(part)
+          next if text.empty? || text.match?(/\A#{Dom::UUID}\z/)
+          return false if text.length > 1
+
+          labels[Dom.signature(part)] << text
+        end
+        labels.values.any? { |label| label.match?(AD) }
       end
 
       def text_after(idx, taken)

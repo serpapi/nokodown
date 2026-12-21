@@ -154,6 +154,30 @@ RSpec.describe "Sections of related content" do
       markdown.should include("## Specifications")
     end
 
+    it "recognizes a sponsored label spelled out in spans beside a recommendations link" do
+      token = "afaea44a-990f-404e-bf88-5c63ec8c8ed5"
+      label = "Sponsored".chars.map do |letter|
+        %(<span class="label #{token}">#{letter}</span><span>#{token}</span><span class="filler">X</span>)
+      end.join
+      render = lambda do |extra, link|
+        product(
+          %(<div class="details">#{paragraphs(0..3)}</div><section><div class="bar">) +
+          %(<div><div><h2>Similar items</h2></div><div><div>#{label}#{extra}</div></div></div>) +
+          %(<div>#{link}</div></div><ul>#{cards(%w[Toaster Grinder Scale])}</ul></section>#{specs}) +
+          paragraphs(4..7)
+        ).markdown
+      end
+
+      more = '<a class="recommendations-see-all" href="/recommendations">See all</a>'
+      markdown = render.call("", more)
+      markdown.should_not include("Similar items")
+      markdown.should_not include("Steel Toaster")
+      markdown.should_not include(token)
+      markdown.should include("## Specifications")
+      render.call("<span>Current item is not food safe.</span>", more).should include("Current item")
+      render.call("", '<a href="/manual.pdf">See all</a>').should include("manual.pdf")
+    end
+
     it "takes only the cards when they open the page, not the item below them" do
       markdown = product(
         %(<div class="module"><h2>Similar items</h2><ul>#{cards(%w[Toaster Grinder Scale])}</ul></div>) +
