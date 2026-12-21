@@ -98,15 +98,15 @@ with `main_content: false`, `:none` for a document without a body.
   leading to a thread at this thread's path but for its last segment, under
   a title that is only "Similar threads", "Related topics", "You may also
   like" or the like. Only the cards and their title go.
-- Blocks of cards for other pages, under a heading that names them. On any
-  page: "You may also like", "Customers also bought", "Frequently bought
+- Blocks of cards for other pages, under a heading that names them. On
+  product pages: "You may also like", "Customers also bought", "Frequently bought
   together", "Similar items", "Recently viewed" and the like, when the cards
   hold two or more links or pictures. At the end of a page that says it is
   an article also "Related articles", "More from …", "Read next" or
   "Trending", when the cards hold links. The heading goes with its cards,
   found in the element that holds both or in the alike elements that follow
-  the heading. A block with a paragraph of prose, a data table, a quote or
-  code stays, as does one that is more than half of the content. Every
+  the heading. A block with long prose, a data table, a quote or code
+  stays, as does one that is more than half of the content. Every
   card must hold a link or a picture: a list with an item that holds
   neither stays, and so does a note without a link beside the cards. On a
   page where the parser had to copy a misnested link, or another misnested

@@ -199,10 +199,10 @@ module Nokodown
     def initialize(nodes, mode, conditional: true, urls: nil, unique_keys: false,
                    stats: nil, has_thread: true, record_undo: false, min_conditional_share: nil,
                    root_indices: nil, doc_numbered: false, streamed_placed: false, streamed_parents: nil,
-                   unnumbered_nodes: false, article_page: false)
+                   unnumbered_nodes: false, page_type: nil)
       @nodes = nodes
       @mode = mode
-      @article_page = article_page
+      @page_type = page_type
       @related_cut = 0
       @spared_line = nil
       @conditional = conditional
@@ -309,7 +309,7 @@ module Nokodown
           rb = root_bytes_for(root)
           has_tmpl = @stats.has_template && !root.at_css_impl("template").nil?
           @strict_ws = !Dom.has_rare_ws_bytes?(rb) && !has_tmpl
-          remove_related_sections(root)
+          remove_related_sections
           remove_link_clusters(root)
           refresh_stats_if_stale!(root)
           remove_boilerplate_text_in_index(root)
@@ -366,7 +366,7 @@ module Nokodown
       @initial_text_length += content_length
       @related_cut = 0
       remove_furniture_passes(root, content_length)
-      remove_related_sections(root)
+      remove_related_sections
       remove_related_links_in_index(root)
       refresh_stats_if_stale!(root)
       remove_stray_lines_in_index(root)

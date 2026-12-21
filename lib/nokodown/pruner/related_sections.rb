@@ -4,7 +4,7 @@ module Nokodown
   class Pruner
     module RelatedSections
       LABEL_LEVELS = { "h2" => 2, "h3" => 3, "h4" => 4, "h5" => 5, "h6" => 6 }.freeze
-      HEADING_LEVELS = LABEL_LEVELS.merge("h1" => 1).freeze
+      AD = /\A#{Patterns::AD_LABEL}\z/.freeze
       MAX_LABEL = 80
       MIN_CARDS_TEXT = 40
       LONG_WORDS = 25
@@ -26,11 +26,13 @@ module Nokodown
       MEDIA = "img, picture, video, audio, figure, iframe, svg, canvas"
       BLOCKS = "div, p, li, h2, h3, h4, h5, h6, ul, ol, article, section, figure, table, blockquote, pre"
       MEDIA_NAMES = MEDIA.split(", ").freeze
-      Section = Struct.new(:kind, :idxs, :chars)
+      Section = Struct.new(:idxs, :chars)
 
       private
 
-      def remove_related_sections(root)
+      def remove_related_sections
+        return unless @page_type == :product || (@page_type == :article && @mode == :article)
+
         stats = @stats
         return if stats.shared_cb_group || stats.has_keyless || stats.outer_ancestor_keys
 
@@ -38,14 +40,12 @@ module Nokodown
         return if sections.empty?
 
         total = stats.chars_arr[@root_idx] || 0
-        cross = sections.select { |section| section.kind == :cross_sell }
-        recirculated = sections - cross
-        recirculated = [] if recirculated.sum(&:chars) > total * MAX_SHARE
-        recirculated = [] if total - cross.sum(&:chars) - recirculated.sum(&:chars) < ARTICLE_LEFT
-        cross = [] if total - cross.sum(&:chars) - recirculated.sum(&:chars) < MIN_LEFT
+        cut = sections.sum(&:chars)
+        return if @page_type == :article && (cut > total * MAX_SHARE || total - cut < ARTICLE_LEFT)
+        return if total - cut < MIN_LEFT
 
         nodes = stats.nodes
-        (cross + recirculated).each do |section|
+        sections.each do |section|
           section.idxs.each do |idx|
             next unless live_at?(idx, @root_idx)
 
@@ -72,19 +72,17 @@ module Nokodown
           sections << section
           covered = section.idxs.map { |taken| subtree_end[taken] }.max
         end
-        at_the_end(sections)
+        @page_type == :article ? at_the_end(sections) : sections
       end
 
       def at_the_end(sections)
-        return sections if sections.none? { |section| section.kind == :recirculation }
-
         kept = []
         taken = []
         sections.reverse_each do |section|
-          next if section.kind == :recirculation && text_after(section.idxs.last, taken) > MAX_TEXT_AFTER
+          next if text_after(section.idxs.last, taken) > MAX_TEXT_AFTER
 
           kept.unshift(section)
-          taken = section.idxs + taken
+          taken.unshift(*section.idxs)
         end
         kept
       end
@@ -129,9 +127,11 @@ module Nokodown
         return nil if text.empty? || text.length > MAX_LABEL
 
         text = text.downcase(:fold)
-        return :cross_sell if text.match?(Patterns::CROSS_SELL_HEADING)
-
-        :recirculation if @mode == :article && @article_page && text.match?(Patterns::RECIRCULATION_HEADING)
+        if @page_type == :product
+          :cross_sell if text.match?(Patterns::CROSS_SELL_HEADING)
+        elsif text.match?(Patterns::RECIRCULATION_HEADING)
+          :recirculation
+        end
       end
 
       def related_section(label_idx, level, kind)
@@ -145,7 +145,7 @@ module Nokodown
         holder = label_idx
         loop do
           parent = parent_idx[holder]
-          break if parent.nil? || parent <= @root_idx || text_before?(nodes[holder])
+          break if parent.nil? || parent <= @root_idx || content_beside?(nodes[holder], :previous_sibling)
 
           held = chars[parent] || 0
           break if held > limit
@@ -158,13 +158,15 @@ module Nokodown
             counts = cards && teaser_counts(cards, kind)
             break if counts.nil?
           end
-          break if heading_within?(parent, 1)
+          break if section_boundary?(parent, level, label_idx)
 
           if counts && teasers?(counts, kind)
-            return Section.new(kind, [parent], held) if each_a_card?(cards)
+            return Section.new([parent], held) if each_a_card?(cards)
 
             break
           end
+          break if content_beside?(nodes[holder], :next_sibling)
+
           holder = parent
         end
         sibling_section(holder, label_idx, level, kind)
@@ -192,19 +194,14 @@ module Nokodown
         [cards, shape]
       end
 
-      def text_before?(node)
-        sibling = node.previous_sibling
+      def content_beside?(node, direction)
+        sibling = node.public_send(direction)
         while sibling
-          if sibling.element?
-            name = sibling.name
-            unless SKIPPED.include?(name)
-              return true if MEDIA_NAMES.include?(name) || sibling.content.match?(WORDED)
-              return true if sibling.first_element_child && sibling.at_css(MEDIA)
-            end
-          elsif (sibling.text? || sibling.cdata?) && sibling.content.match?(WORDED)
-            return true
+          unless sibling.element? && SKIPPED.include?(sibling.name)
+            return true if sibling.element? && (MEDIA_NAMES.include?(sibling.name) || sibling.at_css(MEDIA))
+            return true if worded?(sibling) && (direction == :previous_sibling || !Dom.text(sibling).match?(AD))
           end
-          sibling = sibling.previous_sibling
+          sibling = sibling.public_send(direction)
         end
         false
       end
@@ -246,7 +243,7 @@ module Nokodown
           chars += Dom.char_count(sibling.content) if sibling.text? || sibling.cdata?
           sibling = sibling.next_sibling
         end
-        chars
+        sibling ? MAX_TEXT_AFTER + 1 : chars
       end
 
       def own_text(first, last, taken, chars, lchars)
@@ -323,7 +320,7 @@ module Nokodown
             break
           end
           return nil if total + held > limit || cards.size >= MAX_CARDS
-          break if text_between?(node) || teaser_counts([node], nil).nil? || heading_within?(j, level)
+          break if text_between?(node) || teaser_counts([node], nil).nil? || section_boundary?(j, level)
 
           total += held
           first ||= node if held.positive?
@@ -334,7 +331,7 @@ module Nokodown
         return nil if first.nil?
 
         counts = teaser_counts(cards, kind)
-        Section.new(kind, idxs, total) if counts && teasers?(counts, kind) && each_a_card?(cards)
+        Section.new(idxs, total) if counts && teasers?(counts, kind) && each_a_card?(cards)
       end
 
       def text_between?(node)
@@ -347,7 +344,7 @@ module Nokodown
         false
       end
 
-      def heading_within?(idx, level)
+      def section_boundary?(idx, level, label_idx = nil)
         stats = @stats
         nodes = stats.nodes
         names = stats.names_arr
@@ -360,8 +357,12 @@ module Nokodown
             j = subtree_end[j] + 1
             next
           end
-          found = HEADING_LEVELS[names[j] || (names[j] = nodes[j].name)]
-          return true if found && found <= level && (!linked_title?(nodes[j]) || related_label(nodes[j]))
+          name = names[j] || (names[j] = nodes[j].name)
+          return true if name == "h1"
+          return true if name == "li" && worded?(nodes[j]) && !nodes[j].at_css(LINKS_AND_PICTURES)
+
+          found = LABEL_LEVELS[name]
+          return true if j != label_idx && found && found <= level && (!linked_title?(nodes[j]) || related_label(nodes[j]))
 
           j += 1
         end

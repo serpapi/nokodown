@@ -4,10 +4,10 @@
 
 - Main content leaves out blocks of cards for other pages under a heading
   that names them: "You may also like", "Customers also bought", "Similar
-  items" and the like on any page when the cards hold links or pictures,
+  items" and the like on product pages when the cards hold links or pictures,
   and at the end of a page that says it is an article also "Related
   articles", "More from …", "Read next" or "Trending" when the cards hold
-  links. Prose, tables, quotes and code under such a heading stay, and so
+  links. Long prose, tables, quotes and code under such a heading stay, and so
   do a list in which an item holds no link or picture and a note without
   a link beside the cards.
 - An introduction or summary of two or more paragraphs that sits in a plain

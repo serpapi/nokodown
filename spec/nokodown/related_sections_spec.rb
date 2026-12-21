@@ -39,7 +39,65 @@ RSpec.describe "Sections of related content" do
 
   let(:specs) { '<div class="specs"><h2>Specifications</h2><ul><li>Capacity: 1.7 l</li><li>Power: 3000 W</li></ul></div>' }
 
-  describe "cross-selling on any page" do
+  describe "cross-selling on product pages" do
+    it "recognizes products marked up with microdata even without an Open Graph type" do
+      html = %(<main itemscope itemtype="https://schema.org/Product"><h1>Blue kettle</h1>#{paragraphs(0..7)}) +
+             %(<section><h2>Similar items</h2><ul>#{cards(%w[Toaster Grinder])}</ul></section>#{specs}</main>)
+      markdown = Nokodown.to_markdown(html, url: "https://shop.example.com/kettle")
+
+      markdown.should_not include("Similar items")
+      markdown.should_not include("Steel Toaster")
+      markdown.should include("## Specifications")
+    end
+
+    it "keeps linked diagrams and installation instructions in articles and untyped guides" do
+      plates = %w[22 30 14].map do |size|
+        %(<div class="plate"><a href="/plate/#{size}"><img src="/#{size}.jpg" alt="">Plate #{size}</a>) +
+          %(<p>Leave #{size} mm below the cable connector. Fit the bracket inside the enclosure.</p></div>)
+      end.join
+      body = paragraphs(0..7) + "<section><h2>Related products</h2>#{plates}</section>"
+      guide = Nokodown.to_markdown("<main><h1>Fitting the enclosure</h1>#{body}</main>", url: "https://example.com/install")
+
+      [guide, article(body).markdown].each do |markdown|
+        markdown.should include("## Related products")
+        %w[22 30 14].each { |size| markdown.should include("Leave #{size} mm") }
+      end
+    end
+
+    it "keeps the page's linked heading and details beside a carousel" do
+      html = %(<html><head><title>Blue kettle</title><meta property="og:type" content="product"></head><body><main>) +
+             %(<div class="top"><h2>Similar items</h2><div class="row"><ul>#{cards(%w[Toaster Grinder])}</ul></div>) +
+             %(<div class="row"><h1><a href="/item">Blue kettle</a></h1><p>Ended Sat, Nov 02, 04:33 AM</p><p>Condition: used</p></div></div>) +
+             %(<div class="details">#{paragraphs(0..3)}</div>#{specs}</main></body></html>)
+      markdown = Nokodown.to_markdown(html, url: "https://shop.example.com/kettle")
+
+      markdown.should include("[Blue kettle](https://shop.example.com/item)")
+      markdown.should include("Condition: used")
+    end
+
+    it "stops at the next heading even when both rows share a container" do
+      markdown = product(
+        %(<section><h2>Similar items</h2><div class="row"><ul>#{cards(%w[Toaster Grinder])}</ul></div>) +
+        %(<div class="row"><h2>Installation</h2><p>Allow 12 cm between the kettle and the wall. ) +
+        %(<a href="/manual.pdf">View diagram</a></p></div></section>#{paragraphs(0..7)})
+      ).markdown
+
+      markdown.should include("## Installation")
+      markdown.should include("Allow 12 cm")
+      markdown.should include("[View diagram](https://shop.example.com/manual.pdf)")
+    end
+
+    it "keeps a note or diagram inside the heading's wrapper" do
+      ['<p>Current item is not food safe.</p>', '<a href="/manual.pdf"><img src="/care.jpg" alt="Current item care"></a>'].each do |extra|
+        markdown = product(
+          %(<section><div><h2>Similar items</h2>#{extra}</div><ul>#{cards(%w[Toaster Grinder])}</ul></section>) +
+          %(<div class="details">#{paragraphs(0..3)}</div>#{specs})
+        ).markdown
+
+        markdown.should include("Current item")
+      end
+    end
+
     it "drops the cards under a heading that offers other products, and keeps what follows" do
       markdown = product(
         %(<div class="details">#{paragraphs(0..3)}</div>) +
@@ -431,8 +489,9 @@ RSpec.describe "Sections of related content" do
       steps = %(<ol class="steps"><li class="step">In the admin, open <a href="/admin/themes">Online Store and then Themes</a>.</li>) +
               %(<li class="step">Click Customize, then open <a href="/admin/editor">Product recommendations</a> in the list.</li>) +
               %(<li class="step">Choose how many products to show, then save the theme.</li></ol>)
-      [steps, %(<div class="how"><div class="inner">#{steps}</div></div>)].each do |list|
-        markdown = product(%(<div class="details">#{paragraphs(0..3)}<h2>Related products</h2>#{list}#{paragraphs(4..7)}</div>)).markdown
+      wrapped = %(<div class="how"><div class="inner">#{steps}</div></div>)
+      [steps, wrapped, "<div>#{wrapped}</div>", %(#{steps}<p><a href="/all">View all products</a></p>)].each do |list|
+        markdown = product(%(<div class="details">#{paragraphs(0..3)}<section><h2>Related products</h2>#{list}</section>#{paragraphs(4..7)}</div>)).markdown
 
         markdown.should include("## Related products")
         markdown.should include("[Product recommendations](https://shop.example.com/admin/editor)")
@@ -498,9 +557,7 @@ RSpec.describe "Sections of related content" do
         %(<li class="card"><a href="/shop/#{index}"><h3>The steel kettle number #{index} in blue with a brushed finish and a wide spout</h3></a><span>$40</span></li>)
       end.join
       tiles = Array.new(8) { |index| %(<div class="tile"><a href="/archive/#{index}">Tile #{index}: another story from the archive about kettles</a> <span>3 min</span></div>) }.join
-      html = "<html><head><title>Kettles</title></head><body><article><h1>Kettles</h1>#{prose}" \
-             "<section class=\"more\"><h2>You may also like</h2><ul>#{offers}</ul></section><div class=\"grid\">#{tiles}</div></article></body></html>"
-      markdown = Nokodown.to_markdown(html, url: "https://example.com/blog/kettles")
+      markdown = product(%(#{prose}<section class="more"><h2>You may also like</h2><ul>#{offers}</ul></section><div class="grid">#{tiles}</div>)).markdown
 
       markdown.should_not include("The steel kettle number 3")
       markdown.should_not include("Tile 3:")
@@ -533,8 +590,7 @@ RSpec.describe "Sections of related content" do
         %(<li class="card"><a href="/shop/#{index}"><h3>The steel kettle number #{index} in blue with a brushed finish and a wide spout</h3></a>) +
           "<span>$40 with free delivery this week</span></li>"
       end.join
-      html = "<html><head><title>Kettles</title></head><body><article><h1>Kettles</h1>#{prose}#{features}"              "<section><h2>You may also like</h2><ul>#{offers}</ul></section></article></body></html>"
-      markdown = Nokodown.to_markdown(html, url: "https://example.com/blog/kettles")
+      markdown = product("#{prose}#{features}<section><h2>You may also like</h2><ul>#{offers}</ul></section>").markdown
 
       markdown.should_not include("You may also like")
       markdown.should_not include("The steel kettle number 3")
@@ -732,9 +788,7 @@ RSpec.describe "Sections of related content" do
         %(<li class="card"><a href="/shop/#{index}"><h3>The steel kettle number #{index} in blue with a brushed finish and a wide spout</h3></a>) +
           "<span>$40 with free delivery this week</span></li>"
       end.join
-      html = "<html><head><title>Kettles</title></head><body><article><h1>Kettles</h1>#{prose}#{features}" \
-             "<section><h2>You may also like</h2><ul>#{offers}</ul></section></article></body></html>"
-      markdown = Nokodown.to_markdown(html, url: "https://example.com/blog/kettles")
+      markdown = product("#{prose}#{features}<section><h2>You may also like</h2><ul>#{offers}</ul></section>").markdown
 
       markdown.should_not include("You may also like")
       markdown.should_not include("The steel kettle number 3")
@@ -851,6 +905,15 @@ RSpec.describe "Sections of related content" do
       markdown.should include("Glass kettles")
     end
 
+    it "does not assume the article ended when the sibling scan reaches its limit" do
+      section = '<section><h2>Keep reading</h2><div class="row"><ul><li><a href="/first">Steel camping kettle with a lid for a stove</a></li>' \
+                '<li><a href="/next">A large kettle with a copper base for gas ranges</a></li></ul></div></section>'
+      markdown = article(paragraphs(0..7) + section + "<!-- -->" * 201 + sentences.join(" ")).markdown
+
+      markdown.should include("## Keep reading")
+      markdown.should include("Steel camping kettle")
+    end
+
     it "keeps such a section when the article goes on after it in text without an element of its own" do
       section = %(<section class="more"><h2>Keep reading</h2><ul>#{cards(%w[Toasters Grinders Scales], path: '/blog', excerpt: 'Our long term notes on')}</ul></section>)
       markdown = article(paragraphs(0..3) + section + "#{sentences[4]}<br>#{sentences[5]}<br>#{sentences[6]}<br>#{sentences[7]}<br>The lid is the part we would change.").markdown
@@ -948,9 +1011,8 @@ RSpec.describe "Sections of related content" do
         %(<section class="m"><h3><a href="/more/#{index}">You may also like</a></h3><ul><li><a href="/a/#{index}">Item #{index} one</a></li>) +
           %(<li><a href="/b/#{index}">Item #{index} two</a></li></ul></section>)
       end
-      html = "<html><head><title>Kettles</title></head><body><article><h1>Kettles</h1>#{paragraphs(0..7) * 30}#{sections.join}</article></body></html>"
       started = cpu_time
-      Nokodown.to_markdown(html, url: "https://example.com/blog/kettles")
+      product(paragraphs(0..7) * 30 + sections.join)
 
       (cpu_time - started).should < 5
     end
