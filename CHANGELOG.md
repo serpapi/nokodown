@@ -12,7 +12,8 @@
   a link beside the cards.
 - An introduction or summary of two or more paragraphs that sits in a plain
   element of its own before the article body is part of the article, unless
-  its name, role or heading says it is something else.
+  it precedes the page heading or its containers or links identify it as
+  a separate post or notice.
 - A button that a sentence runs through keeps its text: "Use coupon code
   SPRING at checkout." A button after the end of a sentence, in a row or
   a list of buttons, or named for what it does is dropped as before.

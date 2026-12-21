@@ -175,8 +175,8 @@ region, or most of the page's text, is never removed because of its class name.
    share required depends on the page type its metadata declares. A block
    of two or more paragraphs before the article body, such as an
    introduction or a summary in a plain element of its own, opens the
-   article, unless its name, role or heading says it is something else: an
-   author's note, a notice, an offer. On forum
+   article, unless it precedes the page heading, has a linked subheading,
+   or its containers identify it as an author's note, a notice or an offer. On forum
    threads (schema.org types or the forum software's generator tag) replies
    are content even in comment-named containers, and on forums and Q&A pages
    where no single post holds the page, the whole main region is cleaned as an

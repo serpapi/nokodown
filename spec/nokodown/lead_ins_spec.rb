@@ -24,6 +24,14 @@ RSpec.describe "Introductions before the article body" do
     result.markdown.should include("Step 40 of the walkthrough")
   end
 
+  it "also keeps a genuine introduction when formatting spans two paragraphs in the body" do
+    body = steps.map { |text| "<p>#{text}</p>" }.join
+    html = %(<main><h1>Using fetch</h1><div><p>#{first}</p><p>#{second}</p></div>) +
+           %(<div class="reference-body"><h2>Making a request</h2>#{body}<p><b class="font">start</p><p>end</b></p></div></main>)
+
+    Nokodown.to_markdown(html).should include(first)
+  end
+
   it "keeps them when other blocks stand between them and the body" do
     result = page(%(<div class="summary"><p>#{first}</p><p>#{second}</p></div><div class="badges"><span>Baseline</span></div>))
 
@@ -61,6 +69,33 @@ RSpec.describe "Introductions before the article body" do
     result = page(%(<div class="opening">#{short}</div>))
 
     result.markdown.should_not include("Short line 2")
+  end
+
+  it "leaves out notices before the heading inside the selected article" do
+    body = steps.map { |text| "<p>#{text}</p>" }.join
+    html = %(<main><div><p>#{first}</p><p>#{second}</p></div>) +
+           %(<div class="reference-body"><h1>Using fetch</h1><h2>Making a request</h2>#{body}</div></main>)
+    markdown = Nokodown.to_markdown(html)
+
+    markdown.should start_with("# Using fetch\n\n## Making a request")
+    markdown.should_not include(first)
+  end
+
+  it "does not take a previous post with a linked title for an introduction" do
+    ['<h2><a href="/earlier">Handling responses</a></h2>', '<a href="/earlier"><h2>Handling responses</h2></a>'].each do |title|
+      result = page(%(<div class="post">#{title}<p>#{first}</p><p>#{second}</p></div>))
+
+      result.markdown.should_not include("Handling responses")
+      result.markdown.should_not include(first)
+    end
+  end
+
+  it "checks the paragraph containers inside neutral wrappers" do
+    ['id="author-box"', 'class="comment-body"', 'role="complementary"', 'aria-label="Information"'].each do |attribute|
+      result = page(%(<div><div #{attribute}><div><p>#{first}</p><p>#{second}</p></div></div></div>))
+
+      result.markdown.should_not include(first)
+    end
   end
 
   it "leaves out a block of several paragraphs that are each under 80 characters" do

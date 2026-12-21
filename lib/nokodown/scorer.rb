@@ -465,12 +465,7 @@ module Nokodown
           @int_scores[cand_node_idx[k]] = val
         end
       end
-      top_idx = climb(shared_ancestor(ranked_idxs) || ranked_idxs.first)
-      core_idxs = merge_siblings(top_idx)
-      node_idxs = with_sections(top_idx, core_idxs)
-      core_nodes = core_idxs.map { |m| nodes[m] }
-      all_nodes = node_idxs.equal?(core_idxs) ? core_nodes : node_idxs.map { |m| nodes[m] }
-      Result.new(nodes[top_idx], all_nodes, @int_scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs)
+      result_for(ranked_idxs)
     end
 
     def add_shared_score(text, pidx, root_idx, root_key,
@@ -886,20 +881,23 @@ module Nokodown
     def finalize
       chars_arr = @stats.chars_arr
       lchars_arr = @stats.lchars_arr
-      nodes = @stats.nodes
       scores = @int_scores
       scores.each_key do |idx|
         total = chars_arr[idx]
         ld = total == 0 ? 0.0 : lchars_arr[idx].to_f / total
         scores[idx] *= 1 - ld
       end
-      ranked_idxs = scores.keys.max_by(TOP_CANDIDATES) { |idx| scores[idx] }
+      result_for(scores.keys.max_by(TOP_CANDIDATES) { |idx| scores[idx] })
+    end
+
+    def result_for(ranked_idxs)
+      nodes = @stats.nodes
       top_idx = climb(shared_ancestor(ranked_idxs) || ranked_idxs.first)
       core_idxs = merge_siblings(top_idx)
       node_idxs = with_sections(top_idx, core_idxs)
       core_nodes = core_idxs.map { |i| nodes[i] }
       all_nodes = node_idxs.equal?(core_idxs) ? core_nodes : node_idxs.map { |i| nodes[i] }
-      Result.new(nodes[top_idx], all_nodes, scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs,
+      Result.new(nodes[top_idx], all_nodes, @int_scores[top_idx] || 0.0, core_nodes, node_idxs, core_idxs,
                  lead_ins(top_idx, node_idxs))
     end
 
@@ -1049,16 +1047,13 @@ module Nokodown
       found = nil
       taken = 0
       element_children_idxs(pidx).each do |sidx|
+        found = nil if found && headline_within?(sidx)
         break if sidx >= top_idx
 
         taken += 1 while taken < node_idxs.size && node_idxs[taken] < sidx
         next if node_idxs[taken] == sidx
 
-        if lead_in?(sidx)
-          (found ||= []) << sidx
-        elsif found && headline_within?(sidx)
-          found = nil
-        end
+        (found ||= []) << sidx if lead_in?(sidx)
       end
       found
     end
@@ -1088,17 +1083,10 @@ module Nokodown
       chars_arr = stats.chars_arr
       chars = chars_arr[sidx] || 0
       return false if chars < LEAD_PARAGRAPH * LEAD_PARAGRAPHS || stats.link_density_at(sidx) >= SECTION_LINK_DENSITY
+      return false unless lead_container?(sidx)
 
       nodes = stats.nodes
-      node = nodes[sidx]
       names_arr = stats.names_arr
-      return false unless LEAD_TAGS.include?(names_arr[sidx] || (names_arr[sidx] = node.name))
-      return false if LEAD_LABELS.any? { |label| node.key?(label) }
-
-      classes_arr = stats.classes_arr
-      return false if Scorer.class_weight_values(classes_arr[sidx], Dom.name_id(node)).negative? || Dom.secondary?(node)
-      return false if Dom.signature(node).match?(NOT_LEAD)
-
       subtree_end = stats.subtree_end
       removed_arr = stats.removed_arr
       parent_idx = stats.parent_idx
@@ -1122,7 +1110,7 @@ module Nokodown
               run += 1
             else
               holder = parent_idx[j]
-              return false if named_otherwise?(holder, sidx, (cleared ||= {}))
+              return false unless lead_containers?(holder, sidx, (cleared ||= {}))
 
               run = 1
             end
@@ -1132,35 +1120,38 @@ module Nokodown
           j = subtree_end[j] + 1
           next
         end
-        return false if LEAD_HEADINGS.include?(name) && furniture_heading?(nodes[j])
+        return false if LEAD_HEADINGS.include?(name) && other_heading?(nodes[j])
 
         j += 1
       end
       together >= LEAD_PARAGRAPHS && prose >= chars * LEAD_SHARE
     end
 
-    def named_otherwise?(holder, sidx, cleared)
-      classes_arr = @stats.classes_arr
+    def lead_containers?(holder, sidx, cleared)
       parent_idx = @stats.parent_idx
       while holder && holder > sidx && !cleared[holder]
-        classes = classes_arr[holder]
-        return true if classes && !classes.empty? && not_lead_name?(classes)
+        return false unless lead_container?(holder)
 
         cleared[holder] = true
         holder = parent_idx[holder]
       end
-      false
+      true
     end
 
-    def not_lead_name?(classes)
-      names = (@lead_names ||= {})
-      answer = names[classes]
-      return answer unless answer.nil?
+    def lead_container?(idx)
+      node = @stats.nodes[idx]
+      return false unless LEAD_TAGS.include?(@stats.names_arr[idx] || (@stats.names_arr[idx] = node.name))
+      return false if LEAD_LABELS.any? { |label| node.key?(label) }
+      return false if Scorer.class_weight_values(@stats.classes_arr[idx], Dom.name_id(node)).negative?
 
-      names[classes] = classes.downcase.match?(NOT_LEAD)
+      signature = Dom.signature(node)
+      !Dom.secondary_signature?(signature) && !signature.match?(NOT_LEAD)
     end
 
-    def furniture_heading?(heading)
+    def other_heading?(heading)
+      parent = heading.parent
+      return true if (parent.name == "a" && parent.key?("href")) || heading.at_css("a[href]")
+
       content = heading.content
       return false if content.bytesize > LEAD_HEADING * 4
 
