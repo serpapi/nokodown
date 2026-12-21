@@ -140,7 +140,8 @@ RSpec.describe "Buttons in the main content" do
     markdown = page(
       "<p>The story was posted by the editors <button>Follow</button> on the morning of the launch.</p>" \
       "<p>Posted by John Smith <button>Edit</button> on Monday, and the story goes on <button>Read more</button> after the break.</p>" \
-      '<pre><span class="line">first line of the listing <button>SPRING</button> second line of it</span></pre>'
+      '<pre><span class="line">first line of the listing <button>SPRING</button> second line of it</span></pre>' \
+      '<pre><code><span><span><span>Use code <button>SPRING</button> at checkout.</span></span></span></code></pre>'
     )
 
     markdown.should include("The story was posted by the editors on the morning of the launch.")

@@ -18,8 +18,6 @@ module Nokodown
     WORD_END = /[\p{L}\p{N}]\z/.freeze
     WORD_START = /\A[\p{L}\p{N}]/.freeze
     BUTTON_NEIGHBOURS = 3
-    CODE_HOLDERS = %w[pre code].freeze
-    CODE_REACH = 3
     JUNK = %w[
       script style noscript template link meta base object embed applet param canvas map area svg
       source track select option optgroup datalist progress meter keygen frame frameset portal slot
@@ -210,7 +208,7 @@ module Nokodown
       return false unless (opened ? before[(opened + 1)..] : before).match?(TWO_WORDS)
 
       label = button.content
-      return false unless label.match?(TWO_LETTERS) && !control_label?(label) && !in_code?(button)
+      return false unless label.match?(TWO_LETTERS) && !control_label?(label) && !Dom.in_code?(button)
 
       set_apart(button, before, label, after)
       true
@@ -244,17 +242,6 @@ module Nokodown
       text.match?(Patterns::CONTROL_LABEL) || text.match?(Patterns::BOILERPLATE_TEXT) || text.match?(Patterns::LINK_NOISE_TEXT)
     end
 
-    def self.in_code?(button)
-      node = button.parent
-      CODE_REACH.times do
-        return false unless node&.element?
-        return true if CODE_HOLDERS.include?(node.name)
-
-        node = node.parent
-      end
-      false
-    end
-
     def self.set_apart(button, before, label, after)
       opening = before.match?(WORD_END) && label.match?(WORD_START)
       closing = after.match?(WORD_START) && label.match?(WORD_END)
@@ -266,7 +253,7 @@ module Nokodown
       first.content = " #{first.content}" if opening && first
       last.content = "#{last.content} " if closing && last
     end
-    private_class_method :text_beside, :control_label?, :in_code?, :set_apart
+    private_class_method :text_beside, :control_label?, :set_apart
 
     def self.video_embed?(src)
       UrlResolver.normalize(src).match?(VIDEO_HOSTS)
