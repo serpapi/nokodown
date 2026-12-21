@@ -50,20 +50,6 @@ module Nokodown
       # ASCII characters that could behave differently when concatenated across
       # multiple text children vs rendered child-by-child.
       LEAF_UNSAFE = /[\\`*_\]<!@]/.freeze
-      SPACED_ITEMS = Set.new(%w[a span label small]).freeze
-      ITEM_END = /[\p{Latin}\p{Greek}\p{Cyrillic}\p{Nd}]\z/.freeze
-      ITEM_START = /\A[\p{Latin}\p{Greek}\p{Cyrillic}\p{Nd}]/.freeze
-      NEW_WORD = /\A[\p{Lu}\p{Nd}]/.freeze
-      ONE_SMALL_LETTER = /\A\p{Ll}\z/.freeze
-      ONE_LETTER = /\A\p{L}\z/.freeze
-      ONE_DIGIT = /\A\p{Nd}\z/.freeze
-      DIGITS = /\A\p{Nd}+\z/.freeze
-      LETTER_END = /\p{L}\z/.freeze
-      LETTER_START = /\A\p{L}/.freeze
-      RUN_TAGS = Set.new(%w[span label small]).freeze
-      RUN_WRAPPERS = 3
-      RUN_WORD = /[\p{L}\p{N}]/.freeze
-      RUN_EDGE = /\A[[:space:]]|[[:space:]]\z/.freeze
       ASCII_LEAF_SPECIAL = /[\t\n\r\f\v\\`*_\]<!@]|  /.freeze
 
       # Absolute URL worth linking to, or nil for in-page anchors, links to
@@ -86,7 +72,6 @@ module Nokodown
         @in_heading = false
         @in_link = false
         @link_images = nil
-        @running_children = nil
         @f_names = nil
         @f_sub_end = nil
         @f_removed = nil
@@ -283,61 +268,6 @@ module Nokodown
         out << piece
       end
 
-      def separate_items?(left, left_name, right, name)
-        return false unless left_name == name && SPACED_ITEMS.include?(name)
-
-        linked = name == "a" && (href = right["href"]) && (other = left["href"])
-        return false if linked && href == other
-
-        unless linked
-          classes = right["class"]
-          return false if classes.nil? || classes.empty? || classes != left["class"]
-        end
-        before = left.content
-        after = right.content
-        return false unless before.match?(ITEM_END) && after.match?(ITEM_START)
-        return false if one_word?(before, after, linked)
-        return true if linked
-        return !one_name_or_number?(before, after) if after.match?(NEW_WORD)
-
-        separate_links?(left, right)
-      end
-
-      def running_text?(parent)
-        from = nil
-        RUN_WRAPPERS.times do
-          return false unless parent&.element?
-
-          first, second = running_children(parent)
-          return true if second || (first && first != from)
-          return false unless Boilerplate::PHRASING.include?(parent.name)
-
-          from = parent
-          parent = parent.parent
-        end
-        false
-      end
-
-      def running_children(parent)
-        memo = (@running_children ||= Dom::NodeMap.new)
-        found = memo.fetch(parent, nil)
-        return found if found
-
-        found = []
-        child = parent.child
-        while child && found.size < 2
-          type = child.type
-          if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
-            found << child if child.content.match?(RUN_WORD)
-          elsif type == Stats::ELEMENT_NODE && RUN_TAGS.include?(child.name)
-            content = child.content
-            found << child if content.match?(RUN_EDGE) && content.match?(RUN_WORD)
-          end
-          child = child.next_sibling
-        end
-        memo[parent] = found
-      end
-
       private
 
       def render_one(node, heading: false)
@@ -361,47 +291,32 @@ module Nokodown
 
         out = nil
         backslash_fence = false
-        item = nil
-        item_name = nil
-        running = nil
-        name = nil
         use_first_sib = first_sib != false
         while child
           type = child.type
           if type == Stats::TEXT_NODE || type == Stats::CDATA_NODE
             @backslash_fence = false
             piece = Text.render_text!(child.content)
-            item = nil
           elsif type == Stats::ELEMENT_NODE
             if idx
               next_k = f_sub_end[next_k] + 1 while next_k <= se && f_rem && f_rem[next_k]
               cur_k = next_k
               next_k = f_sub_end[cur_k] + 1
-              name = f_names[cur_k]
-              piece = element_piece(child, name, cur_k)
+              piece = element_piece(child, f_names[cur_k], cur_k)
             else
-              name = child.name
-              piece = element_piece(child, name)
+              piece = element_piece(child, child.name)
             end
           else
             piece = ""
           end
           unless piece.empty?
-            element = type == Stats::ELEMENT_NODE
             if out.nil?
               out = piece.frozen? ? +piece : piece
             else
-              if item && element && separate_items?(item, item_name, child, name)
-                running = running_text?(child.parent) if running.nil?
-                out << " " unless running
-              end
               append(out, piece, backslash_fence)
             end
             backslash_fence = @backslash_fence
-            item = element ? child : nil
-            item_name = name
           end
-          item = nil if item && name == "wbr" && type == Stats::ELEMENT_NODE
           if use_first_sib
             child = first_sib
             use_first_sib = false
@@ -413,29 +328,6 @@ module Nokodown
         out || +""
       ensure
         @in_heading = outer
-      end
-
-      def one_word?(before, after, linked)
-        return true if before.match?(ONE_SMALL_LETTER) || after.match?(ONE_SMALL_LETTER)
-        return false if linked
-        return true if after.match?(ONE_DIGIT) && before.match?(LETTER_END)
-
-        before.match?(ONE_DIGIT) && after.match?(LETTER_START)
-      end
-
-      def one_name_or_number?(before, after)
-        before.match?(ONE_LETTER) || (before.match?(DIGITS) && after.match?(DIGITS))
-      end
-
-      def separate_links?(left, right)
-        first = only_link(left)
-        second = first && only_link(right)
-        !second.nil? && first["href"] != second["href"]
-      end
-
-      def only_link(item)
-        link = item.first_element_child
-        link if link && link.name == "a" && link.key?("href") && link.next_element.nil? && link.content == item.content
       end
 
       def wrap_emphasis(content, marker)

@@ -13,11 +13,6 @@
 - An introduction or summary of two or more paragraphs that sits in a plain
   element of its own before the article body is part of the article, unless
   its name, role or heading says it is something else.
-- Links to different pages written side by side with nothing else in their
-  element, and items of one class when the next one starts with a capital
-  or a digit, are separated by a space: "2026 1h 54m R", not "20261h 54mR".
-  A single small letter stays with its link, a single letter or a group of
-  digits with its item, and inside a sentence nothing is added.
 - A button that a sentence runs through keeps its text: "Use coupon code
   SPRING at checkout." A button after the end of a sentence, in a row or
   a list of buttons, or named for what it does is dropped as before.

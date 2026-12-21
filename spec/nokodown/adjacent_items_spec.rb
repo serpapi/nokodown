@@ -2,22 +2,6 @@
 
 RSpec.describe "Inline items written side by side" do
   describe "links" do
-    it "separates links to different pages" do
-      convert('<p><a href="/tag/a">catering</a><a href="/tag/b">trends</a><a href="/tag/c">2024</a></p>')
-        .should == "[catering](https://example.com/tag/a) [trends](https://example.com/tag/b) [2024](https://example.com/tag/c)"
-    end
-
-    it "separates the letters of an index and the numbers of a pager" do
-      convert('<div><a href="/a">A</a><a href="/b">B</a><a href="/c">C</a></div>')
-        .should == "[A](https://example.com/a) [B](https://example.com/b) [C](https://example.com/c)"
-      convert('<div><a href="?page=2">2</a><a href="?page=3">3</a></div>', links: false).should == "2 3"
-    end
-
-    it "separates items that each hold one link" do
-      convert('<p><span class="tag"><a href="/t/a">catering</a></span><span class="tag"><a href="/t/b">trends</a></span></p>')
-        .should == "[catering](https://example.com/t/a) [trends](https://example.com/t/b)"
-    end
-
     it "keeps a link split in two together" do
       convert('<p>Crispy <a href="/bacon">b</a><a href="/bacon">acon</a> bits</p>')
         .should == "Crispy [b](https://example.com/bacon)[acon](https://example.com/bacon) bits"
@@ -44,12 +28,8 @@ RSpec.describe "Inline items written side by side" do
       convert('<div><a href="/wiki/kettle">kettle</a><a href="/wiki/plural">s</a></div>', links: false).should == "kettles"
     end
 
-    it "separates the numbers of a pager from the words beside them" do
-      pager = %w[Previous 1 2 3 Next].each_with_index.map { |label, page| %(<a href="?page=#{page}">#{label}</a>) }.join
-      convert(%(<div class="pager">#{pager}</div>), links: false).should == "Previous 1 2 3 Next"
-    end
-
     it "keeps links inside a sentence together" do
+      convert('<p><a href="/one">One </a><a href="/kilo">kilo</a><a href="/metre">metre</a><a href="/end"> away.</a></p>', links: false).should == "One kilometre away."
       convert('<p>One <a href="/wiki/kilo">kilo</a><a href="/wiki/metre">metre</a> away.</p>', links: false).should == "One kilometre away."
       convert('<p>Die <a href="/wiki/Donau">Donau</a><a href="/wiki/Dampfschiff">dampfschiff</a> legt ab.</p>', links: false)
         .should == "Die Donaudampfschiff legt ab."
@@ -76,18 +56,15 @@ RSpec.describe "Inline items written side by side" do
   end
 
   describe "items of one class" do
-    it "separates items that each start a word" do
-      convert('<div><span class="meta">2026</span><span class="meta">1h 54m</span><span class="meta">R</span></div>')
-        .should == "2026 1h 54m R"
-      convert('<p><span class="badge">SOC 2 TYPE II</span><span class="badge">ISO 27001</span><span class="badge">GDPR</span></p>')
-        .should == "SOC 2 TYPE II ISO 27001 GDPR"
+    it "preserves numbers split across formatting runs" do
+      convert('<p><span class="run">web:80</span><span class="run" style="color:red">80</span>;</p>').should == "web:8080;"
+      convert('<p><span class="run">20</span><span class="run">24-12-01</span></p>').should == "2024-12-01"
+      convert('<p><span class="run">research9</span><span class="run">12&amp;dev@example.org</span></p>').should == "research912&dev@example.org"
     end
 
-    it "separates them in headings, list items and table cells" do
-      convert('<h2><span class="part">Part</span><span class="part">One</span></h2>').should == "## Part One"
-      convert('<ul><li><span class="chip">News</span><span class="chip">Tech</span></li></ul>').should == "- News Tech"
-      convert('<table><tr><th>Name</th><th>Tags</th></tr><tr><td>Kettle</td><td><span class="t">Steel</span><span class="t">Quiet</span></td></tr></table>')
-        .should include("| Kettle | Steel Quiet |")
+    it "keeps the highlighted parts of a link label together" do
+      convert('<a href="/JavaScript"><span class="hit">Java</span><span class="hit">Script</span></a>').should == "[JavaScript](https://example.com/JavaScript)"
+      convert('<span class="tag"><a href="/a">Mc</a></span><span class="tag"><a href="/a">Donald</a></span>', links: false).should == "McDonald"
     end
 
     it "keeps items inside a sentence together" do
@@ -138,36 +115,9 @@ RSpec.describe "Inline items written side by side" do
       convert('<div><span class="k">3</span><span class="k">D printing</span></div>').should == "3D printing"
     end
 
-    it "separates items in a block of their own inside a block with words" do
-      convert('<div class="box">Filed under <div class="tags"><span class="tag">Kitchen</span><span class="tag">Reviews</span></div></div>')
-        .should == "Filed under\n\nKitchen Reviews"
-    end
-
-    it "separates items in a wrapper whose own text starts or ends with a blank" do
-      convert('<div class="entry-tags"> <span class="meta-tags"> <a href="/tag/book/">book</a><a href="/tag/review/">review</a> </span></div>', links: false)
-        .should == "book review"
-      convert('<div class="facts"> <span class="row"> <span class="fact">2026</span><span class="fact">1h 54m</span><span class="fact">R</span> </span> </div>')
-        .should == "2026 1h 54m R"
-      convert("<p><small>\n<a href=\"/contact\">Contact Us</a><a href=\"/faq\">FAQ</a></small></p>", links: false).should == "Contact Us FAQ"
-    end
-
     it "keeps such a wrapper's items together when words stand beside it" do
       convert('<p><span class="w"> <a href="/tag/book/">book</a><a href="/tag/review/">review</a> </span> are the tags of this post</p>', links: false)
         .should == "bookreview are the tags of this post"
-    end
-
-    it "reads thousands of cards of items in one grid in time linear in their number" do
-      cards = Array.new(4000) { |index| %(<a class="card" href="/film/#{index}"><span class="fact">Film</span><span class="fact">2026</span><span class="fact">R</span></a>) }.join
-      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
-      markdown = convert(%(<div class="grid">#{cards}</div>), links: false)
-
-      (Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).should < 3
-      markdown.should start_with("Film 2026 R Film 2026 R")
-    end
-
-    it "separates items beside emphasis that ends in a space" do
-      convert('<p><b><a href="/a">Alpha </a></b><span class="t">One</span><span class="t">Two</span></p>')
-        .should == "**[Alpha](https://example.com/a)** One Two"
     end
 
     it "keeps items of different classes or without a class together" do
@@ -179,16 +129,6 @@ RSpec.describe "Inline items written side by side" do
     it "adds nothing where the page has a space" do
       convert('<p><span class="meta">2026</span> <span class="meta">1h 54m</span></p>').should == "2026 1h 54m"
       convert('<p><span class="meta">2026 </span><span class="meta">Drama</span></p>').should == "2026 Drama"
-    end
-
-    it "separates thousands of items in time linear in their number" do
-      chips = Array.new(20_000) { |index| %(<span class="chip">Tag#{index}</span>) }.join
-      started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
-      markdown = convert("<p>#{chips}</p>")
-
-      (Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).should < 3
-      markdown.should start_with("Tag0 Tag1 Tag2")
-      markdown.should end_with("Tag19998 Tag19999")
     end
 
     it "leaves code as it is written" do

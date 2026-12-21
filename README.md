@@ -206,11 +206,6 @@ region, or most of the page's text, is never removed because of its class name.
    other scripts as 2^(n-1) and a_n, and video embeds and native players as
    links. Text is escaped only where it would otherwise change meaning.
    Email addresses that Cloudflare hides ("[email protected]") are decoded.
-   Links to different pages written side by side with nothing else in their
-   element get a space between them, unless one of them is a single small
-   letter. Items of one class get one when the next item starts with a
-   capital or a digit ("2026", "1h 54m", "R"), unless a single letter or a
-   group of digits is split off. Inside a sentence nothing is added.
 
 ## Quality
 
