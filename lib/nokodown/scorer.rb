@@ -17,6 +17,7 @@ module Nokodown
     LEAD_PARAGRAPHS = 2
     LEAD_SHARE = 0.5
     LEAD_TAGS = %w[div section].freeze
+    LEAD_INNER_TAGS = Set.new(LEAD_TAGS + %w[ul ol li table tbody tr td details]).freeze
     LEAD_LABELS = %w[role aria-label aria-labelledby].freeze
     LEAD_HEADINGS = Set.new(%w[h2 h3 h4 h5 h6]).freeze
     LEAD_HEADING = 80
@@ -1130,7 +1131,7 @@ module Nokodown
     def lead_containers?(holder, sidx, cleared)
       parent_idx = @stats.parent_idx
       while holder && holder > sidx && !cleared[holder]
-        return false unless lead_container?(holder)
+        return false unless lead_container?(holder, LEAD_INNER_TAGS)
 
         cleared[holder] = true
         holder = parent_idx[holder]
@@ -1138,9 +1139,9 @@ module Nokodown
       true
     end
 
-    def lead_container?(idx)
+    def lead_container?(idx, tags = LEAD_TAGS)
       node = @stats.nodes[idx]
-      return false unless LEAD_TAGS.include?(@stats.names_arr[idx] || (@stats.names_arr[idx] = node.name))
+      return false unless tags.include?(@stats.names_arr[idx] || (@stats.names_arr[idx] = node.name))
       return false if LEAD_LABELS.any? { |label| node.key?(label) }
       return false if Scorer.class_weight_values(@stats.classes_arr[idx], Dom.name_id(node)).negative?
 

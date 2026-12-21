@@ -45,6 +45,18 @@ RSpec.describe "Introductions before the article body" do
     result.markdown.should start_with("# Using fetch\n\n## Key takeaways\n\n#{first}\n\n#{second}\n\n## Making a request")
   end
 
+  it "keeps a summary in a layout cell but checks its container for attribution" do
+    summary = %(<table><tr><td><p>#{first}</p><p>#{second}</p></td></tr></table>)
+    page(%(<div class="summary">#{summary}</div>)).markdown.should include(first, second)
+    page(%(<div>#{summary.sub("<td>", '<td id="author-box">')}</div>)).markdown.should_not include(first)
+  end
+
+  it "keeps an introduction that also has a list of takeaways" do
+    takeaway = "The browser chooses how it handles the response based on the options supplied by the caller and the server headers."
+    summary = %(<div><h2>Key takeaways</h2><ul><li><p>#{takeaway}</p></li></ul><p>#{first}</p><p>#{second}</p></div>)
+    page(summary).markdown.should include(takeaway, first, second)
+  end
+
   it "reads thousands of blocks before the body in time linear in their number" do
     notes = Array.new(3000) { |index| %(<div class="note"><p>Note #{index}: #{first}</p><p>Note #{index}: #{second}</p></div>) }.join
     started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
