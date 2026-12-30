@@ -444,7 +444,7 @@ module Nokodown
       end
 
       def task_checkbox?(input)
-        input["type"].to_s.casecmp?("checkbox") && input.parent&.name == "li"
+        Dom.task_checkbox?(input)
       end
 
       # Search boxes, sign-ups and logins. Forms that wrap real content (ASP.NET

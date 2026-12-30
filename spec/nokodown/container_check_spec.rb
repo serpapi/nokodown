@@ -21,6 +21,27 @@ RSpec.describe Nokodown::ContainerCheck do
     remove?("<p>#{'Crews replaced six bearings. ' * 4}</p>").should be(false)
   end
 
+  it "does not count task-list checkboxes as form inputs" do
+    tasks = "<ul><li><input type='checkbox' checked> Back up database</li><li><input type='checkbox'> Run migration</li></ul>"
+    remove?("<p>#{'Crews replaced six bearings. ' * 4}</p>#{tasks}").should be(false)
+    remove?("<p>#{'Crews replaced six bearings. ' * 4}</p><div><input type='checkbox'> Subscribe</div>").should be(true)
+    remove?("<p>#{'Crews replaced six bearings. ' * 4}</p><ul><li><input type='text'> Name</li></ul>").should be(true)
+  end
+
+  it "keeps task lists through Nokodown.extract" do
+    para = "<p>Crews replaced six bearings and resurfaced both ramps along the north span before morning traffic returned.</p>"
+    html = "<html><body><article><h1>Checklist</h1>#{para * 3}" \
+           "<h2>Before you start</h2><ul class='contains-task-list'>" \
+           "<li class='task-list-item'><input type='checkbox' disabled checked> Back up the production database</li>" \
+           "<li class='task-list-item'><input type='checkbox' disabled> Run the migration script</li>" \
+           "<li class='task-list-item'><input type='checkbox' disabled> Verify staging health checks</li>" \
+           "</ul>#{para * 3}</article></body></html>"
+    markdown = Nokodown.extract(html, url: "https://example.com/checklist").markdown
+    markdown.should include("[x] Back up the production database")
+    markdown.should include("[ ] Run the migration script")
+    markdown.should include("[ ] Verify staging health checks")
+  end
+
   it "asks the root once for each tag of inputs, players, embeds, images and list items" do
     root = Nokolexbor::HTML("<body><div class='story'>#{"<div><p>Crews replaced six bearings and resurfaced both ramps.</p><a href='/x'>more</a></div>" * 3}</div></body>").at_css("div.story")
     Nokodown::Dom.assign_keys(root)

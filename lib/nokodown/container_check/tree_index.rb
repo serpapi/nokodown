@@ -310,7 +310,7 @@ module Nokodown
             when 3
               s_cnt_a[top] += ONE_LI
             when 4
-              s_cnt_b[top] += ONE_INPUT
+              s_cnt_b[top] += ONE_INPUT unless Dom.task_checkbox?(nodes[i])
             when 5
               s_brk[top] = true
               s_cnt_b[top] += ONE_UL_OL

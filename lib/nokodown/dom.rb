@@ -774,6 +774,10 @@ module Nokodown
 
     ASCII_TOKEN_FROM = "A-Z\x00-/:-@[-`{-\x7F"
 
+    def task_checkbox?(input)
+      input["type"].to_s.casecmp?("checkbox") && input.parent&.name == "li"
+    end
+
     def tokenize(string)
       s = string.to_s
       if s.ascii_only?

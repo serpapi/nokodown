@@ -204,7 +204,7 @@ module Nokodown
     def too_many_inputs?
       return false if none_in_root?("input")
 
-      inputs = @node.css("input").size
+      inputs = @node.css("input").count { |input| !Dom.task_checkbox?(input) }
       inputs.positive? && inputs > paragraphs / 3
     end
 
